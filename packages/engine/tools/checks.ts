@@ -463,8 +463,13 @@ export function unknownAudiences(line: string, evidence: string): string[] {
 export function namesEducation(label: string, education: EducationRef[]): boolean {
   const ref = label.replace(/\.md\b/, "").trim().toLowerCase();
   if (!ref) return false;
-  const names = education.flatMap((e) => [e.fileName.replace(/\.md$/, ""), e.institution ?? "", e.credential ?? ""]).map((n) => n.toLowerCase().trim()).filter(Boolean);
-  if (names.includes(ref)) return true;
+  // An entry's own line is a name for it too, whole or by its first part ("M.Ed. Science Education, Ohio State
+  // University, 2019."): an entry written as one line, with no school or credential field, has no other name than its
+  // file. In the comparison run of 1 December 2026, 2 of 24 résumés were refused three times for such labels.
+  const ownLines = (e: EducationRef) =>
+    e.text.split("\n").map((l) => l.replace(/^\s*[-*•]\s*/, "").replace(/\[[A-Z?]\]/g, "").trim().replace(/\.$/, "").trim()).filter((l) => l.length >= 3).flatMap((l) => [l, l.split(",")[0]!.trim()]);
+  const names = education.flatMap((e) => [e.fileName.replace(/\.md$/, ""), e.institution ?? "", e.credential ?? "", ...ownLines(e)]).map((n) => n.toLowerCase().trim()).filter(Boolean);
+  if (names.includes(ref) || names.includes(ref.replace(/\.$/, "").trim())) return true;
   const head = ref.split(/\s*(?:\(|\[|—|–|\s-\s|:|,|\||\/)/)[0]!.trim();
   if (head && names.includes(head)) return true;
   return names.some((name) => name.length >= 3 && ref.startsWith(name) && !/[a-z0-9]/.test(ref[name.length] ?? ""));
@@ -979,6 +984,59 @@ export function registerBlockedNumbers(
     if (!matches.length || matches.some((e) => allowed.includes(e.status))) continue;
     const m = matches[0];
     out.push({ number: token.raw.trim(), entry: m.name, section: m.section, status: m.status });
+  }
+  return out;
+}
+
+/** Where a number a person said stands: against the metrics register first, then against the knowledge base. */
+export type NumberStanding =
+  /** The register holds it with a status that lets it be used. */
+  | "allowed"
+  /** The register holds it, with a status that does not. */
+  | "withheld"
+  /** The register has no entry with it; the verified knowledge base has the number. */
+  | "not_in_register"
+  /** Neither the register nor the verified knowledge base has it. */
+  | "not_in_knowledge_base";
+
+export interface SaidNumber {
+  /** The number as written in the text. */
+  number: string;
+  standing: NumberStanding;
+  /** The register entry it matches, when there is one. */
+  entry?: string;
+  section?: string;
+  status?: MetricStatus;
+}
+
+/**
+ * Every number in a text the person said (an interview answer), with where it stands. Unlike
+ * `registerBlockedNumbers`, which is silent about a number the register does not hold, this names it: a number
+ * said aloud that has no entry is what an interview debrief has to point at. `knowledgeBase` is every text a
+ * number may come from besides the register (the verified experiences, the profile, the education).
+ */
+export function saidNumbers(
+  text: string,
+  registerRaw: string | null | undefined,
+  knowledgeBase: string,
+  allowed: readonly MetricStatus[] = DEFAULT_ALLOWED_METRIC_STATUSES,
+): SaidNumber[] {
+  const entries = registerRaw?.trim()
+    ? registerEntries(registerRaw).map((e) => ({ ...e, numbers: new Set(extractMetricTokens(e.text).map((t) => registerKey(t.normalized))) }))
+    : [];
+  const corpus = normalizeMetrics(knowledgeBase);
+  const out: SaidNumber[] = [];
+  const seen = new Set<string>();
+  for (const token of extractMetricTokens(text)) {
+    const key = registerKey(token.normalized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const number = token.raw.trim().replace(/[.,]+$/, "");
+    const matches = entries.filter((e) => e.numbers.has(key));
+    const ok = matches.find((e) => allowed.includes(e.status));
+    if (ok) out.push({ number, standing: "allowed", entry: ok.name, section: ok.section, status: ok.status });
+    else if (matches.length) out.push({ number, standing: "withheld", entry: matches[0].name, section: matches[0].section, status: matches[0].status });
+    else out.push({ number, standing: corpus.includes(key) ? "not_in_register" : "not_in_knowledge_base" });
   }
   return out;
 }

@@ -75,6 +75,15 @@ export interface LedgerRunInput {
    * closed (2026-11-16: 3,146 throttled Workday boards raised 7 false vanished alerts).
    */
   unreachedBoards?: RegistryEntry[];
+  /**
+   * When the last run that was saved whole ran (ISO), or null when no run was ever saved whole. Given
+   * only by a caller whose save can stop after the ledger is written and be called again (the hosted
+   * connector, which writes the ledger first of four files): an entry first written after that moment
+   * comes from a run that stopped before it answered, so the user was never told of it. Such an entry
+   * counts as new, and a role marked vanished after that moment is reported as vanished again.
+   * Left out: as before, a posting is new only when the ledger has no entry for it.
+   */
+  lastWholeRunAt?: string | null;
 }
 
 export interface LedgerUpdateResult {
@@ -137,6 +146,9 @@ export function updateSeenLedger(input: LedgerRunInput): LedgerUpdateResult {
   const ledger: SeenLedger = rekeyLedger(input.previous);
   const newlySurfaced: SeenLedgerEntry[] = [];
   const sighted = new Set<string>();
+  // Written by a run that stopped before it answered: after the last run saved whole (or with no whole run at all).
+  const since = input.lastWholeRunAt;
+  const neverTold = (at: string | undefined) => since !== undefined && at !== undefined && (since === null || at > since);
 
   const fold = (list: RankedPosting[] | undefined, disposition: Disposition) => {
     for (const p of list ?? []) {
@@ -161,7 +173,7 @@ export function updateSeenLedger(input: LedgerRunInput): LedgerUpdateResult {
         last_lane: input.lane,
       };
       ledger[key] = entry;
-      if (!prev && disposition !== "dropped") newlySurfaced.push(entry);
+      if ((!prev || neverTold(prev.first_seen)) && disposition !== "dropped") newlySurfaced.push(entry);
     }
   };
   fold(input.survivors, "shortlisted");
@@ -173,7 +185,9 @@ export function updateSeenLedger(input: LedgerRunInput): LedgerUpdateResult {
   const unreached = (input.unreachedBoards ?? []).map(boardUrlMarker);
   if (input.lane === "daily") {
     for (const [key, e] of Object.entries(ledger)) {
-      if (!e.ever_shortlisted || e.vanished_at) continue;
+      if (!e.ever_shortlisted) continue;
+      // A mark set by a run that answered is known. One set by a run that stopped before it answered is said again below.
+      if (e.vanished_at && !neverTold(e.vanished_at)) continue;
       // A role last sighted by the DEEP lane is outside the daily window —
       // its absence from a daily run proves nothing. Only the next deep scan
       // (which re-sights it if still open) keeps its record honest.
@@ -181,7 +195,8 @@ export function updateSeenLedger(input: LedgerRunInput): LedgerUpdateResult {
       if (sighted.has(key) || input.actionedUrls.has(key)) continue;
       if (input.boardUrls?.has(key) || input.liveUrls?.has(key)) continue;
       if (unreached.some((m) => e.url.toLowerCase().includes(m))) continue;
-      ledger[key] = { ...e, vanished_at: input.ranAt };
+      // An earlier mark keeps its day: the role was found gone then.
+      ledger[key] = { ...e, vanished_at: e.vanished_at ?? input.ranAt };
       vanishedShortlisted.push(ledger[key]);
     }
   }

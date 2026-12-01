@@ -4,7 +4,7 @@ import { resumeLengthPolicy } from "@kairos/engine/length-policy";
 import { allowedMetricStatuses, loadResumePaper, readProfileSettings } from "@kairos/engine/settings";
 import type { Store } from "@kairos/engine/store/types";
 import type { GeneratedResume, ScoreReport } from "@kairos/engine/types";
-import { appendScoreVersion, readMeta, readSnapshot, saveResumeSource, updateMeta } from "@kairos/engine/applications";
+import { appendScoreVersion, readMeta, readSnapshot, saveResumeSource, updateMeta, withApplicationLock } from "@kairos/engine/applications";
 import type { ApplicationStatus } from "@kairos/engine/applications";
 import { loadEducation, loadEducationEntries, loadExperiences } from "@kairos/engine/kb/store";
 import type { Experience } from "@kairos/engine/kb/types";
@@ -611,23 +611,28 @@ export async function saveGeneratedResume(
     kept_by_choice: found.filter((f) => keptByChoice(f.key, choices)),
   };
 
-  // Persist the three artifacts together so they can never desync.
+  // Persist the three artifacts together so they can never desync: one save of an application at a time
+  // (withApplicationLock), since a second save writing between two of these files would leave the data and the
+  // text of one save beside the Word file of the other.
   // docx_headline: the headline the Word file is written with, so that the same file can be written again from the text.
-  await store.writeJson(["applications", appId, "resume.json"], { ...gen, line_origins: origins.lines, ...(opts.headline ? { docx_headline: opts.headline } : {}) });
-  await saveResumeSource(store, appId, md);
-  // Paper: an uploaded template's own size wins, else the user's setting.
-  const paper = opts.template?.paper ?? (await loadResumePaper(store));
-  const docx = await markdownResumeToDocx(md, {
-    ...(opts.headline ? { headline: opts.headline } : {}),
-    template: { ...opts.template, paper },
+  const paper = await withApplicationLock(store, appId, async () => {
+    await store.writeJson(["applications", appId, "resume.json"], { ...gen, line_origins: origins.lines, ...(opts.headline ? { docx_headline: opts.headline } : {}) });
+    await saveResumeSource(store, appId, md);
+    // Paper: an uploaded template's own size wins, else the user's setting.
+    const paper = opts.template?.paper ?? (await loadResumePaper(store));
+    const docx = await markdownResumeToDocx(md, {
+      ...(opts.headline ? { headline: opts.headline } : {}),
+      template: { ...opts.template, paper },
+    });
+    await store.writeBinary(
+      ["applications", appId, "resume.docx"],
+      docx,
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    const status = await advanceDraftStatus(store, appId, "drafted");
+    if (status) await updateMeta(store, appId, { status });
+    return paper;
   });
-  await store.writeBinary(
-    ["applications", appId, "resume.docx"],
-    docx,
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  );
-  const status = await advanceDraftStatus(store, appId, "drafted");
-  if (status) await updateMeta(store, appId, { status });
 
   return { warnings, ats, style, provenanceEntries: gen.provenance_audit.length, coverage, stretch, origins, paper, sourcesCorrected, findings };
 }

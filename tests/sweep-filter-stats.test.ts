@@ -28,7 +28,7 @@ const postings: Posting[] = [
   mk({ url: "https://x.co/1?utm=dup" }), // duplicate_url
   mk({ url: "https://x.co/2", location: "Portland, OR" }), // duplicate_role (stretch copy of /1)
   mk({ title: "Product Manager, Seen", url: "https://x.co/seen" }), // seen
-  mk({ title: "Product Manager, Applied", company: "Hooli" }), // known_application
+  mk({ title: "Product Manager, Applied", company: "Hooliinc" }), // known_application (the board spells "Hooli Inc." from its address)
   mk({ title: "Account Executive" }), // no_function_term
   mk({ title: "Principal Product Designer" }), // exclude_term (priority)
   mk({ title: "Product Lead", company: "Globex" }), // excluded_company
@@ -72,7 +72,7 @@ describe("runSourcingSweep filter_stats", () => {
       registry: [{ ats: "greenhouse", slug: "acme" }],
       profile,
       seenUrls: new Set(["https://x.co/seen", "https://boards.greenhouse.io/wayne/jobs/1234567"]),
-      knownApplications: [{ company: "Hooli", role: "Product Manager, Applied" }],
+      knownApplications: [{ company: "Hooli Inc.", role: "Product Manager, Applied" }],
       profileSummary: "Product leader.",
       triage: async (prompt) => {
         const urls = [...prompt.matchAll(/^- url: (\S+)$/gm)].map((m) => m[1]);

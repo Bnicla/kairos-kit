@@ -37,3 +37,16 @@ export interface Store {
   /** JSON.stringify + write. Returns a handle. */
   writeJson(filePath: string[], data: unknown): Promise<string>;
 }
+
+/**
+ * A stand-in that passes every call on to the store in use (the tool server has one, for all its tools)
+ * answers this key with that store. What is keyed by "which store is this" (the queues that keep two
+ * writers of one folder apart) asks through `storeIdentity`, so that two users served by one process
+ * are not taken for one.
+ */
+export const STORE_IDENTITY: unique symbol = Symbol.for("kairos.store.identity");
+
+/** The store itself, behind a stand-in if there is one. */
+export function storeIdentity(store: Store): Store {
+  return (store as unknown as { [STORE_IDENTITY]?: Store })[STORE_IDENTITY] ?? store;
+}

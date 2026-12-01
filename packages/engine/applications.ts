@@ -1,4 +1,4 @@
-import type { Store } from "@kairos/engine/store/types";
+import { storeIdentity, type Store } from "@kairos/engine/store/types";
 
 /**
  * Per-job application zone. Each application is a self-contained folder under
@@ -196,12 +196,43 @@ export async function rebuildApplicationsIndex(
 // folder, since several store objects can stand for the same folder; any other store by itself.
 const indexLocksByRoot = new Map<string, Promise<unknown>>();
 const indexLocksByStore = new WeakMap<object, Promise<unknown>>();
-function withIndexLock<T>(store: Store, fn: () => Promise<T>): Promise<T> {
+function withIndexLock<T>(given: Store, fn: () => Promise<T>): Promise<T> {
+  // The store itself, not a stand-in shared by every user of the process (store/types.ts): with the stand-in as the
+  // key, every user's writes of their own list waited in one line, behind whichever user's storage was slow.
+  const store = storeIdentity(given);
   const root = (store as { root?: unknown }).root;
   const locks: { get(k: never): Promise<unknown> | undefined; set(k: never, v: Promise<unknown>): unknown } = typeof root === "string" ? indexLocksByRoot : indexLocksByStore;
   const key = (typeof root === "string" ? root : store) as never;
   const run = (locks.get(key) ?? Promise.resolve()).then(fn, fn);
   locks.set(key, run.catch(() => {}));
+  return run;
+}
+
+/**
+ * The files of one application are written one after the other (the résumé's data, its text, its Word
+ * file). Two saves of the same application at the same moment would each write some of them, and the
+ * folder would hold the data of one save beside the Word file of the other. One save at a time per
+ * application, in this process, keyed like the index's chain above.
+ */
+const appLocksByRoot = new Map<string, Promise<unknown>>();
+const appLocksByStore = new WeakMap<object, Map<string, Promise<unknown>>>();
+export function withApplicationLock<T>(given: Store, appId: string, fn: () => Promise<T>): Promise<T> {
+  const store = storeIdentity(given);
+  const root = (store as { root?: unknown }).root;
+  let locks: Map<string, Promise<unknown>>;
+  if (typeof root === "string") locks = appLocksByRoot;
+  else {
+    locks = appLocksByStore.get(store) ?? new Map();
+    appLocksByStore.set(store, locks);
+  }
+  const key = typeof root === "string" ? `${root}\n${appId}` : appId;
+  const run = (locks.get(key) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  locks.set(key, tail);
+  // The chain is dropped once nothing waits on it, so that the map does not keep one entry per application for ever.
+  void tail.then(() => {
+    if (locks.get(key) === tail) locks.delete(key);
+  });
   return run;
 }
 
@@ -336,7 +367,10 @@ export async function updateMeta(
     // A note with no status change is still an event (an interview booked while
     // already "interviewing"). It used to be dropped silently (2026-10-11: the
     // interview time never reached the card).
-    next.status_history = [...history, { status: current.status, at: now, note: opts.statusNote }];
+    // The same note on the same status as the last event is that event again (a call repeated because its answer
+    // was lost): it is not written a second time.
+    const last = history.at(-1);
+    next.status_history = last && last.status === current.status && last.note === opts.statusNote ? history : [...history, { status: current.status, at: now, note: opts.statusNote }];
   } else {
     next.status_history = history;
   }

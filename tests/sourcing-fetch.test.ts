@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchBoardDetailed, WORKDAY_MAX_DETAIL, WORKDAY_MAX_PAGES, WORKDAY_PAGE, workdayRemote } from "@kairos/engine/sourcing/adapters";
+import { fetchBoardDetailed, WORKDAY_MAX_DETAIL, WORKDAY_MAX_PAGES, WORKDAY_PAGE, workdayPathLocation, workdayRemote } from "@kairos/engine/sourcing/adapters";
 import type { RegistryEntry } from "@kairos/engine/sourcing/types";
 
 const gh: RegistryEntry = { ats: "greenhouse", slug: "acme" };
@@ -67,6 +67,20 @@ describe("fetchBoardDetailed (REQ-6 — typed outcomes, retry, loud failures)", 
     vi.stubGlobal("fetch", vi.fn(async () => html));
     const r = await fetchBoardDetailed({ ats: "bamboohr", slug: "closedco" });
     expect(r.failure?.kind).toBe("gone");
+  });
+
+  it("classifies a BambooHR careers page that was switched off or suspended (sent to the sign-in or suspended page, 401) as gone", async () => {
+    for (const path of ["login.php", "settings/account/suspended"]) {
+      const walled = new Response("", { status: 401, headers: { "content-type": "text/html; charset=utf-8" } });
+      Object.defineProperty(walled, "redirected", { value: true });
+      Object.defineProperty(walled, "url", { value: `https://closedco.bamboohr.com/${path}` });
+      vi.stubGlobal("fetch", vi.fn(async () => walled));
+      const r = await fetchBoardDetailed({ ats: "bamboohr", slug: "closedco" });
+      expect(r.failure?.kind).toBe("gone");
+    }
+    // A 401 that is not that redirect stays a failure.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
+    expect((await fetchBoardDetailed({ ats: "bamboohr", slug: "closedco" })).failure).toEqual({ kind: "http", status: 401 });
   });
 
   it("classifies Workday 422 (removed site) and 403 S22 (disabled site) as gone, other 403s as http", async () => {
@@ -262,6 +276,31 @@ describe("bamboohr adapter (seventh ATS, 2026-10-13)", () => {
     expect((await fetchBoardDetailed({ ats: "bamboohr", slug: "nope" })).failure?.kind).toBe("gone");
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ result: "nope" })));
     expect((await fetchBoardDetailed({ ats: "bamboohr", slug: "odd" })).postings).toEqual([]);
+  });
+});
+
+describe("workday: empty locationsText falls back to the job path's location (2026-12-01)", () => {
+  it("reads the path segment", () => {
+    expect(workdayPathLocation("/job/Billund/Director--Head-of-AI_0000036282-1")).toBe("Billund");
+    expect(workdayPathLocation("/job/United-States---New-York---New-York-City/Director_R1")).toBe("United States - New York - New York City");
+    expect(workdayPathLocation("/job/S%C3%A3o-Paulo/PM_R2")).toBe("São Paulo");
+    expect(workdayPathLocation("/job/Director_R3")).toBe("");
+    expect(workdayPathLocation("/details/Denver/Director_R4")).toBe("");
+    expect(workdayPathLocation(undefined)).toBe("");
+  });
+
+  it("uses it only when the list gives no location", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      jsonResponse({
+        jobPostings: [
+          { title: "Director, AI", externalPath: "/job/Billund/Director--AI_R1", postedOn: "Posted Today" },
+          { title: "Director, Data", externalPath: "/job/Billund/Director--Data_R2", locationsText: "  ", postedOn: "Posted Today" },
+          { title: "Director, Platform", externalPath: "/job/Denver/Director--Platform_R3", locationsText: "Denver, Colorado", postedOn: "Posted Today" },
+        ],
+      }),
+    ));
+    const r = await fetchBoardDetailed({ ats: "workday", slug: "acme@wd1@careers" });
+    expect(r.postings.map((p) => p.location)).toEqual(["Billund", "Billund", "Denver, Colorado"]);
   });
 });
 

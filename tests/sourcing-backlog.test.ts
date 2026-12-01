@@ -220,6 +220,23 @@ describe("mergeBacklogForProfile (cloud results merged on the Mac)", () => {
     });
     expect(out.map((e) => e.company)).toEqual(["Wavecraft"]);
   });
+
+  it("matches an application when the board spells the company without spaces or punctuation", async () => {
+    const { mergeBacklogForProfile } = await import("@kairos/engine/sourcing/backlog");
+    const out = mergeBacklogForProfile({
+      previous: [],
+      runSurvivors: [
+        posting("https://a.example/1", { company: "Acmecorp", title: "Principal Product Manager - AI Platform " }),
+        posting("https://e.example/5", { company: "Wavecraft", title: "Staff Product Manager, AI Applications", guess_band: "COMPETITIVE" } as never),
+      ],
+      runStretch: [],
+      ranAt: RAN_AT,
+      actionedUrls: new Set(),
+      profile,
+      knownApplications: [{ company: "Acme Corp.", role: "Principal Product Manager - AI Platform" }],
+    });
+    expect(out.map((e) => e.company)).toEqual(["Wavecraft"]);
+  });
 });
 
 describe("topSourced (column cap, 2026-10-25)", () => {

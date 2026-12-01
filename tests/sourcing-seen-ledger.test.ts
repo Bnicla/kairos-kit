@@ -313,3 +313,45 @@ describe("posting identity across Workday site-name spellings (2026-11-06)", () 
     expect(vanishedShortlisted).toEqual([]);
   });
 });
+
+describe("updateSeenLedger called again after a save that stopped before it answered (lastWholeRunAt)", () => {
+  const RUN3 = "2026-09-27T12:00:00.000Z";
+  const base = { stretch: [], lane: "daily" as const, actionedUrls: new Set<string>() };
+
+  it("an entry first written after the last run saved whole counts as new again; one written by a whole run does not", () => {
+    // RUN1 was saved whole. RUN2 wrote the ledger and stopped: b is in the ledger, and no answer showed it.
+    const whole = updateSeenLedger({ ...base, previous: {}, survivors: [posting("https://x.co/a", { age_days: 1 })], ranAt: RUN1 });
+    const stopped = updateSeenLedger({ ...base, previous: whole.ledger, survivors: [posting("https://x.co/a"), posting("https://x.co/b", { age_days: 3 })], ranAt: RUN2, lastWholeRunAt: RUN1 });
+    expect(stopped.newlySurfaced.map((e) => e.url)).toEqual(["https://x.co/b"]);
+    const again = updateSeenLedger({ ...base, previous: stopped.ledger, survivors: [posting("https://x.co/a"), posting("https://x.co/b", { age_days: 4 })], ranAt: RUN3, lastWholeRunAt: RUN1 });
+    expect(again.newlySurfaced.map((e) => e.url)).toEqual(["https://x.co/b"]);
+    // The first sight stays the stopped run's: the day and the age are not counted from the second call.
+    expect(again.ledger["https://x.co/b"]).toMatchObject({ first_seen: RUN2, last_seen: RUN3, age_at_first_sight: 3 });
+    // Once that run is saved whole, the role is known.
+    const next = updateSeenLedger({ ...base, previous: again.ledger, survivors: [posting("https://x.co/b")], ranAt: "2026-09-28T12:00:00.000Z", lastWholeRunAt: RUN3 });
+    expect(next.newlySurfaced).toEqual([]);
+  });
+
+  it("with no run ever saved whole (null), every entry of the ledger is from a stopped run; left out, an entry is never new (the sweeps on a computer)", () => {
+    const stopped = updateSeenLedger({ ...base, previous: {}, survivors: [posting("https://x.co/a")], dropped: [posting("https://x.co/d", { drop_reason: "triage_cut" })], ranAt: RUN1, lastWholeRunAt: null });
+    const again = updateSeenLedger({ ...base, previous: stopped.ledger, survivors: [posting("https://x.co/a")], dropped: [posting("https://x.co/d", { drop_reason: "triage_cut" })], ranAt: RUN2, lastWholeRunAt: null });
+    // A dropped role is not new, stopped run or not.
+    expect(again.newlySurfaced.map((e) => e.url)).toEqual(["https://x.co/a"]);
+    const asBefore = updateSeenLedger({ ...base, previous: stopped.ledger, survivors: [posting("https://x.co/a")], ranAt: RUN2 });
+    expect(asBefore.newlySurfaced).toEqual([]);
+  });
+
+  it("a shortlisted role marked vanished by a run that stopped is reported again, with the day it was marked; a mark from a whole run is not", () => {
+    const whole = updateSeenLedger({ ...base, previous: {}, survivors: [posting("https://x.co/a"), posting("https://x.co/b")], ranAt: RUN1 });
+    const stopped = updateSeenLedger({ ...base, previous: whole.ledger, survivors: [posting("https://x.co/b")], ranAt: RUN2, lastWholeRunAt: RUN1 });
+    expect(stopped.vanishedShortlisted.map((e) => e.url)).toEqual(["https://x.co/a"]);
+    const again = updateSeenLedger({ ...base, previous: stopped.ledger, survivors: [posting("https://x.co/b")], ranAt: RUN3, lastWholeRunAt: RUN1 });
+    expect(again.vanishedShortlisted.map((e) => e.url)).toEqual(["https://x.co/a"]);
+    expect(again.ledger["https://x.co/a"].vanished_at).toBe(RUN2);
+    // The role is back on the list at the second call: it is not reported.
+    const back = updateSeenLedger({ ...base, previous: stopped.ledger, survivors: [posting("https://x.co/b")], ranAt: RUN3, lastWholeRunAt: RUN1, liveUrls: new Set(["https://x.co/a"]) });
+    expect(back.vanishedShortlisted).toEqual([]);
+    const known = updateSeenLedger({ ...base, previous: again.ledger, survivors: [posting("https://x.co/b")], ranAt: "2026-09-28T12:00:00.000Z", lastWholeRunAt: RUN3 });
+    expect(known.vanishedShortlisted).toEqual([]);
+  });
+});

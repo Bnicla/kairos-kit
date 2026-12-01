@@ -25,7 +25,7 @@ flowchart LR
 |---|---|---|
 | Claude Code | The agent. It talks with the user, follows the skill and calls the MCP tools. The kit adds no agent loop of its own. | — |
 | Skill and commands | The workflows in plain language: building the knowledge base, scoring, tailoring, cover letters on request, application answers, interview prep, form filling. | `.claude/skills/kairos/SKILL.md`, `.claude/commands/*.md` |
-| MCP server | 46 tools that read and write the data folder. Each tool that needs judgment returns the evidence and the prompt; Claude Code writes the result, and the matching `save_*` tool checks it in code before anything is written. | `apps/local/mcp/server.ts` |
+| MCP server | 58 tools that read and write the data folder. Each tool that needs judgment returns the evidence and the prompt; Claude Code writes the result, and the matching `save_*` tool checks it in code before anything is written. | `apps/local/mcp/server.ts` |
 | Engine | The code the server, the dashboard and the scripts share: scoring evidence, résumé checks, rendering, the job search, the knowledge base's health check. No model calls. | `packages/engine` |
 | Data folder | Everything about the user, as Markdown and JSON files. Outside the repository. | `KAIROS_HOME`, default `~/Kairos` |
 | Dashboard | A local web page over the data folder: the board, the knowledge base, sourced roles, the funnel. It answers only on this computer. | `apps/local/app` |
@@ -108,8 +108,10 @@ only through the MCP tools; a direct edit needs `rebuild_index` afterwards.
 5. **Applied.** `/apply` fills the form in the user's Chrome one page at a time
    from `get_form_profile`, shows its plan, and stops at the review page. The
    user submits. `set_application_status` records it.
-6. **After.** `/prep` builds interview preparation from the knowledge base (Interview Coach). The board and
-   the funnel page track every application to its outcome.
+6. **After.** `/prep` builds interview preparation from the knowledge base (Interview Coach). After an
+   interview, `/debrief` turns the user's own account of it into call notes and feedback kept with the
+   application; it takes text only and records nothing. A fact said in the interview enters the knowledge
+   base only when the user confirms it. The board and the funnel page track every application to its outcome.
 
 ## Controls
 

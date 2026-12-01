@@ -15,7 +15,12 @@ export interface QAEntry {
   topics: string[];
   source_app?: string;
   updated_at: string;
+  /** "interview": an answer given aloud in an interview, kept after a debrief. Absent for a written answer to a form. */
+  kind?: "interview";
 }
+
+/** The topic every answer given in an interview carries, so that a search shows what kind of answer it is. */
+export const INTERVIEW_TOPIC = "interview";
 
 interface QAIndex {
   entries: { slug: string; canonical_question: string; topics: string[]; updated_at: string }[];
@@ -50,20 +55,24 @@ export async function readQA(store: Store, slug: string): Promise<QAEntry | null
     topics: fm.topics ? fm.topics.split(",").map((t) => t.trim()).filter(Boolean) : [],
     source_app: fm.source_app,
     updated_at: fm.updated_at ?? "",
+    ...(fm.kind === "interview" ? { kind: "interview" as const } : {}),
   };
 }
 
 export async function upsertQA(
   store: Store,
-  input: { canonical_question: string; answer: string; topics?: string[]; source_app?: string; at: string },
+  input: { canonical_question: string; answer: string; topics?: string[]; source_app?: string; at: string; kind?: "interview" },
 ): Promise<QAEntry> {
-  const slug = slugify(input.canonical_question);
-  const topics = input.topics ?? [];
+  // An answer given aloud has its own entry: the same question answered in writing on a form keeps its written answer.
+  const spoken = input.kind === "interview";
+  const slug = spoken ? `interview-${slugify(input.canonical_question)}` : slugify(input.canonical_question);
+  const topics = spoken && !(input.topics ?? []).includes(INTERVIEW_TOPIC) ? [...(input.topics ?? []), INTERVIEW_TOPIC] : (input.topics ?? []);
   const body = [
     "---",
     `canonical_question: ${JSON.stringify(input.canonical_question)}`,
     `topics: ${topics.join(", ")}`,
     input.source_app ? `source_app: ${input.source_app}` : null,
+    spoken ? "kind: interview" : null,
     `updated_at: ${input.at}`,
     "---",
     "",
@@ -79,7 +88,7 @@ export async function upsertQA(
   else idx.entries[i] = entry;
   await store.writeJson(INDEX, idx);
 
-  return { ...entry, answer: input.answer.trim(), source_app: input.source_app };
+  return { ...entry, answer: input.answer.trim(), source_app: input.source_app, ...(spoken ? { kind: "interview" as const } : {}) };
 }
 
 /** Rank stored answers by token/topic overlap with a new question. */

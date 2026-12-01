@@ -1,5 +1,5 @@
 import { DEFAULT_MAX_SOURCED_CARDS } from "../settings";
-import { inExcludedLocation, passesFunctionGate } from "./filter";
+import { applicationKey, inExcludedLocation, passesFunctionGate } from "./filter";
 import type { RankedPosting, SearchProfile } from "./types";
 import { postingKey } from "./url-key";
 
@@ -128,9 +128,11 @@ export function mergeBacklogForProfile(input: {
   profile: SearchProfile;
   knownApplications: { company: string; role: string }[];
 }): BacklogEntry[] {
-  // Trimmed: ATS titles sometimes carry a trailing space ("Senior Principal
-  // Product Manager "), which let an already-closed role back on the board.
-  const pair = (company: string, title: string) => `${company.trim().toLowerCase()}|${title.trim().toLowerCase()}`;
+  // Same key as the sweep's own gate: trimmed titles (an ATS title can carry a
+  // trailing space) and the company compared on letters and digits, so a board
+  // that spells the company without its spaces does not bring back a role that
+  // is already an application.
+  const pair = applicationKey;
   const known = new Set(input.knownApplications.map((a) => pair(a.company, a.role)));
   const eligible = (e: RankedPosting) =>
     passesFunctionGate(e.title, input.profile) &&

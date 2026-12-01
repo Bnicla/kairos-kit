@@ -197,10 +197,10 @@ export default async function ApplicationPage({ params }: { params: Promise<{ id
       {/* Line origins: each résumé line beside the fact of the knowledge base it comes from (collapsed) */}
       {lineOrigins && <LineOrigins view={lineOrigins} />}
 
-      {/* Prep notes — briefs and reconstructions kept in the application folder */}
+      {/* Interview notes: the briefs made before an interview, and the call notes and feedback a debrief left after it, kept in the application folder */}
       {app.prepNotes.length > 0 && (
         <section className="card mb-6 p-5">
-          <h2 className="text-muted mb-2 text-xs font-medium uppercase tracking-wide">Prep notes<Byline name="Interview Coach" /></h2>
+          <h2 className="text-muted mb-2 text-xs font-medium uppercase tracking-wide">Interview notes<Byline name="Interview Coach" /></h2>
           <ul className="space-y-1 text-sm">
             {app.prepNotes.map((n) => (
               <li key={n}>

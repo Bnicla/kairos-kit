@@ -12,13 +12,13 @@ tracks applications on a board, and runs a daily job search across more than
 Claude Code is the agent. The kit adds what Claude Code needs to do this work
 well:
 
-- a local MCP server with 46 tools (`apps/local/mcp/server.ts`) that reads and
+- a local MCP server with 58 tools (`apps/local/mcp/server.ts`) that reads and
   writes the knowledge base, the applications and the settings;
 - a skill (`.claude/skills/kairos/SKILL.md`) that holds the workflows: building
   the knowledge base, scoring, tailoring, cover letters, application answers,
-  interview prep;
-- nine slash commands (`/setup`, `/find`, `/score`, `/tailor`, `/letter`,
-  `/prep`, `/apply`, `/status`, `/update`);
+  interview prep and the debrief after an interview;
+- eleven slash commands (`/setup`, `/find`, `/score`, `/tailor`, `/letter`,
+  `/message`, `/prep`, `/debrief`, `/apply`, `/status`, `/update`);
 - code checks that every generated résumé, and every number in a cover letter,
   must pass before it is saved.
 
@@ -32,7 +32,7 @@ same in every form of Kairos:
 | Assessor | Scores a posting against your knowledge base and names the gaps. | `/score` |
 | Writer | Writes the résumé, the cover letter and the answers to a form's questions. | `/tailor`, `/letter` |
 | Networker | Shows who you know at a company and drafts a message to them. | `/message` |
-| Interview Coach | Prepares an interview with you. | `/prep` |
+| Interview Coach | Prepares an interview with you and debriefs it afterwards. | `/prep`, `/debrief` |
 
 The six are names on the work, not separate assistants: you talk to Claude,
 and Claude says whose work a piece is ("the Assessor's score"). The board
@@ -151,7 +151,9 @@ Optional:
 | `/score <link>` | Scores one job posting against your knowledge base. | Assessor |
 | `/tailor` | Writes a tailored résumé for one job, with the checks. | Writer |
 | `/letter` | Writes a cover letter, only when you ask for one. | Writer |
+| `/message` | Drafts a LinkedIn message to someone you know at a company, only when you ask. You send it. | Networker |
 | `/prep` | Interview prep for one application. | Interview Coach |
+| `/debrief` | After an interview, from your own account of it (text only, nothing is recorded): notes, feedback, and what to add to your knowledge base. | Interview Coach |
 | `/apply` | Fills an application form open in Chrome, one page at a time. You submit. | Claude |
 | `/status` | The board: what is open and what needs action. | Claude |
 | `/update` | Pulls the latest kit. Your data folder is not touched. | Claude |

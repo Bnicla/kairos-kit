@@ -243,6 +243,21 @@ function ensureTag(text: string, prov: Provenance = "C"): string {
  * unless it already carries a provenance tag. Enrichment stores only what the
  * candidate actually said — never fabricated.
  */
+/**
+ * Whether a section of a body already holds this fact, word for word (the block insertUnderSection would
+ * add, each of its lines present in the section). A save that is called a second time, because the answer
+ * to the first was lost, must not add the fact twice.
+ */
+export function hasUnderSection(body: string, section: string, content: string): boolean {
+  const m = new RegExp(`(^|\\n)##\\s+${escapeRegExp(section)}\\s*\\n`, "i").exec(body);
+  if (!m) return false;
+  const rest = body.slice(m.index + m[0].length);
+  const end = rest.search(/\n##\s+/);
+  const held = new Set((end === -1 ? rest : rest.slice(0, end)).split("\n").map((l) => l.trim()).filter(Boolean));
+  const wanted = ensureTag(content, "C").split("\n").map((l) => l.trim()).filter(Boolean);
+  return wanted.length > 0 && wanted.every((l) => held.has(l));
+}
+
 export function insertUnderSection(body: string, section: string, content: string): string {
   const block = ensureTag(content, "C");
   const re = new RegExp(`(^|\\n)##\\s+${escapeRegExp(section)}\\s*\\n`, "i");

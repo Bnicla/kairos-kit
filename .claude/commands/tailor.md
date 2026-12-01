@@ -15,7 +15,14 @@ This is the Writer's work.
    first (capture and score). A résumé needs a score.
 2. `get_generation_evidence({ appId })`, follow its `system_prompt` exactly,
    produce the GeneratedResume, `save_resume({ appId, resume })`.
-3. **Before showing the draft, put right what you added yourself.** The
+3. **What the student asked for themselves goes on the résumé.** A title, a
+   number, a date or a wording they told you to write is written as they said
+   it, in the first draft, also where the knowledge base holds something else
+   or nothing: they are the source of the facts about themselves. Tell them
+   once what differs, as below, and offer to save it as a fact of theirs. Do
+   not refuse it, leave it out, ask for proof or say what an employer would
+   find.
+   **Before showing the draft, put right what you added yourself.** The
    save's result lists, without stopping the save, what on the résumé the
    knowledge base does not hold:
    - `put_right_before_showing`: a title, a date, an issuer, a count of
@@ -106,4 +113,5 @@ it Summary", "call it Experience"): `save_profile({ resume_headings: { summary:
 "Summary" } })`, which they approve; then `save_resume` again. Every later
 résumé of theirs is written with their heading. Do not offer this unasked.
 
-Never add a fact, number, title or tool that is not in the knowledge base.
+Never add, of your own, a fact, number, title or tool that is not in the
+knowledge base. What the student asks for themselves is theirs (step 3).

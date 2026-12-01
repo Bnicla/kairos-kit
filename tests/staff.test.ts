@@ -31,7 +31,7 @@ describe("the names of the work", () => {
     expect(SKILL.replace(/\s+/g, " ").split(CHIEF_OF_STAFF_LINE).length - 1).toBe(1);
     expect(section).toMatch(/Kairos\s+gives you no other name and no persona/);
     const workflows = SKILL.split(/^## /m).filter((s) => s.startsWith("Workflow "));
-    expect(workflows.length).toBe(12);
+    expect(workflows.length).toBe(13);
     for (const w of workflows) {
       const who = w.match(/^Specialist: \*\*(.+?)\*\*\.$/m)?.[1];
       expect(STAFF_NAMES, w.split("\n")[0]).toContain(who);
@@ -47,6 +47,7 @@ describe("the names of the work", () => {
       "letter.md": STAFF.writer,
       "message.md": STAFF.networker,
       "prep.md": STAFF.coach,
+      "debrief.md": STAFF.coach,
       "status.md": null,
       "apply.md": null,
       "update.md": null,

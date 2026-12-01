@@ -11,7 +11,9 @@ This is the Interview Coach's work.
 
 1. Find the application: `list_applications`, match on company, link or id. If
    several match, ask which one. `read_application({ appId })` for the score and
-   the ad.
+   the ad. When it returns `interview_notes`, an earlier interview was held for
+   this application: start from what was asked, what they said about the next
+   round, and what the feedback said to prepare.
 2. Ask once about the interview: the round (screen, hiring manager, panel), the
    format, and who they meet. Do not look people up beyond what the student
    shares.
@@ -23,9 +25,12 @@ This is the Interview Coach's work.
 5. Stories: use `knowledge-base/star-stories.json` when it has them; build the
    missing ones from the knowledge base with the student, then `save_star_story`
    (source = the experience file, numbers from the metrics register).
-6. Offer practice: likely questions one at a time, feedback grounded in the
+6. Save the brief with the application: `save_prep_brief({ appId, brief })`.
+   The debrief after the interview says which prepared points were used.
+7. Offer practice: likely questions one at a time, feedback grounded in the
    knowledge base. Save answers the student likes with `save_qa`.
-7. If the application is not yet in the interviewing column,
+8. If the application is not yet in the interviewing column,
    `set_application_status({ appId, status: "interviewing", interview_round })`.
+9. Say once that `/debrief` takes their account of the interview afterwards.
 
 Never coach the student to claim something the knowledge base does not hold.

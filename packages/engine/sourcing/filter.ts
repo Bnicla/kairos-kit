@@ -14,8 +14,22 @@ import { postingKey } from "./url-key";
 
 const norm = (s: string) => s.toLowerCase();
 
+/**
+ * One key for "this company, this role", for matching a posting against the
+ * applications already on the board. A board names its company from the site's
+ * address ("Acmecorp"), an application from the ad ("Acme Corp."), so the
+ * company is compared on its letters and digits alone; the title keeps its
+ * words, without case or spare spaces.
+ */
+export function applicationKey(company: string, title: string): string {
+  const co = company.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return `${co}|${title.toLowerCase().replace(/\s+/g, " ").trim()}`;
+}
+
+// The words of a multi-word term may be joined by spaces or a hyphen in a
+// title ("AI-Enablement Lead", "Forward-Deployed PM", 2026-12-01).
 const termPattern = (term: string, flags = "i") =>
-  new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, flags);
+  new RegExp(`\\b${term.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s-]+")}\\b`, flags);
 
 // Compiled once per term: the gate runs on every fetched posting (~300K a sweep).
 const wordPatterns = new Map<string, RegExp>();
@@ -169,6 +183,30 @@ const NON_US_MARKERS = [
   // Observed leaks, dry run 2026-11-05.
   "uae", "united arab emirates", "dubai", "abu dhabi", "kyiv", "morocco", "kuala lumpur", "bangkok",
   "ho chi minh", "hcmc",
+  // Countries and capitals the list lacked ("AI Enablement Manager, Kenya" was
+  // ranked as US, 2026-12-01). Left out because a US place has the same name:
+  // georgia, lebanon, jordan, malta, palestine, trinidad, cuba, jamaica,
+  // panama, cairo, chad, la paz, nassau.
+  "afghanistan", "albania", "algeria", "andorra", "angola", "armenia", "azerbaijan", "bahamas",
+  "bahrain", "bangladesh", "barbados", "belarus", "belize", "benin", "bhutan", "bolivia", "bosnia",
+  "botswana", "brunei", "burkina faso", "cambodia", "cameroon", "comoros", "congo", "costa rica",
+  "djibouti", "dominican republic", "ecuador", "egypt", "el salvador", "eswatini", "ethiopia",
+  "fiji", "gabon", "gambia", "ghana", "guatemala", "guinea", "guyana", "haiti", "honduras",
+  "iceland", "iran", "iraq", "ivory coast", "cote d'ivoire", "kazakhstan", "kenya", "kosovo",
+  "kuwait", "kyrgyzstan", "laos", "lesotho", "liberia", "libya", "liechtenstein", "luxembourg",
+  "madagascar", "malawi", "maldives", "mali", "mauritania", "mauritius", "moldova", "monaco",
+  "mongolia", "montenegro", "mozambique", "myanmar", "namibia", "nepal", "nicaragua", "niger",
+  "nigeria", "north macedonia", "oman", "pakistan", "paraguay", "qatar", "russia", "rwanda",
+  "saudi arabia", "senegal", "sierra leone", "somalia", "south africa", "sri lanka", "sudan",
+  "suriname", "syria", "tajikistan", "tanzania", "togo", "trinidad and tobago", "tunisia",
+  "turkiye", "uganda", "uzbekistan", "venezuela", "yemen", "zambia", "zimbabwe",
+  "lagos", "abuja", "accra", "durban", "pretoria", "kampala", "kigali", "addis ababa",
+  "dar es salaam", "tunis", "algiers", "casablanca", "rabat", "karachi", "lahore", "islamabad",
+  "dhaka", "colombo", "kathmandu", "riyadh", "jeddah", "doha", "manama", "muscat", "amman",
+  "beirut", "haifa", "almaty", "astana", "tashkent", "baku", "tbilisi", "yerevan", "minsk",
+  "chisinau", "belgrade", "sarajevo", "skopje", "tirana", "podgorica", "quito", "guayaquil",
+  "asuncion", "caracas", "guatemala city", "tegucigalpa", "managua", "santo domingo",
+  "reykjavik", "valletta",
 ];
 // "new mexico": the US state must not read as the country ("mexico");
 // "new england" ("New England Baptist Hospital") must not read as England.
@@ -421,7 +459,7 @@ export function prefilterAndRank(
     stats.gates[gate].priority += priority(p);
   };
 
-  const knownPairs = new Set(knownApplications.map((a) => `${norm(a.company).trim()}|${norm(a.role).trim()}`));
+  const knownPairs = new Set(knownApplications.map((a) => applicationKey(a.company, a.role)));
   const byUrl = new Map<string, Posting>();
   for (const p of postings) {
     const key = postingKey(p.url);
@@ -446,7 +484,7 @@ export function prefilterAndRank(
   const stretch: RankedPosting[] = [];
   for (const p of byRole.values()) {
     if (seenUrls.has(postingKey(p.url))) { drop("seen", p); continue; }
-    if (knownPairs.has(`${norm(p.company).trim()}|${norm(p.title).trim()}`)) { drop("known_application", p); continue; }
+    if (knownPairs.has(applicationKey(p.company, p.title))) { drop("known_application", p); continue; }
     const gate = functionGateVerdict(p.title, profile);
     if (gate !== "pass") { drop(gate, p); continue; }
     if (inExcludedCompany(p, profile)) { drop("excluded_company", p); continue; }

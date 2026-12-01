@@ -327,6 +327,10 @@ describe("6. a line may name an education or credential entry as its source", ()
   it("by its file name, its school or its credential, as an experience is named", () => {
     for (const label of ["state-university.md", "state-university", "State University", "B.S. Computer Science", "scrum-product-owner.md", "Certified Scrum Product Owner", "State University (B.S. Computer Science)"]) expect(namesEducation(label, education), label).toBe(true);
     for (const label of ["harrow-university.md", "Harrow University", "", "State"]) expect(namesEducation(label, education), label).toBe(false);
+    // An entry written as one line, with no field: named by that line, or by its first part (the comparison run of 1 December 2026).
+    const lines = [educationRef("01-education.md", {}, "M.Ed. Science Education, Ohio State University, 2019. [R]\n"), educationRef("02-education.md", {}, "Project Management Certificate, Ohio State University, 2025. [R]\n")];
+    for (const label of ["M.Ed. Science Education, Ohio State University, 2019.", "Project Management Certificate, Ohio State University, 2025", "Project Management Certificate education entry", "M.Ed. Science Education", "01-education.md"]) expect(namesEducation(label, lines), label).toBe(true);
+    for (const label of ["MBA, Ohio State University, 2019.", "Ohio State University", "B.A. Biology, Kenyon College, 2017.", "M.Ed"]) expect(namesEducation(label, lines), label).toBe(false);
     const sourced = (source_experience: string) => kinds(resume({ audit: [{ claim: "Computer science graduate", source_experience, prov: "R" }] }), consulting, "", { educationEntries: education });
     // What failed in all four runs: "provenance source … is not a KB experience".
     expect(sourced("state-university.md")).toEqual([]);

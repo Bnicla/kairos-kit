@@ -471,6 +471,46 @@ describe("exclude-term override on explicit product-management titles (miss audi
   });
 });
 
+describe("AI enablement / operations / strategy title words (2026-12-01)", () => {
+  const p: SearchProfile = {
+    ...profile,
+    function_terms: ["product", "pm", "ai enablement", "ai operations", "ai strategy"],
+    exclude_terms: ["engineer", "analyst", "intern", "product operations"],
+    soft_exclude_terms: ["engineer", "analyst"],
+    role_phrases: ["product manager", "head of product"],
+  };
+  const gate = (title: string) => functionGateVerdict(title, p);
+
+  it("lets senior AI enablement, operations and strategy titles through the function gate", () => {
+    for (const title of [
+      "Director, AI Strategy",
+      "AI Enablement Lead",
+      "Head of AI Operations",
+      "Senior Manager, AI Strategy & Operations",
+      "Principal, AI-Enablement",
+      "AI  Strategy Lead",
+    ]) {
+      expect([title, gate(title)]).toEqual([title, "pass"]);
+    }
+  });
+
+  it("keeps the excludes on them", () => {
+    expect(gate("AI Operations Engineer")).toBe("exclude_term");
+    expect(gate("AI Strategy Analyst")).toBe("exclude_term");
+    expect(gate("AI Enablement Intern")).toBe("exclude_term");
+  });
+
+  it("does not match the words apart or inside other words", () => {
+    expect(gate("Operations Director, Strategy")).toBe("no_function_term");
+    expect(gate("Director, Retail Strategy")).toBe("no_function_term");
+  });
+
+  it("hyphen-joined multi-word excludes and role phrases match too", () => {
+    expect(gate("Product-Operations Lead")).toBe("exclude_term");
+    expect(gate("Product-Manager, Analyst Tools")).toBe("pass");
+  });
+});
+
 describe("multi-city locations (miss audit, 2026-11-05)", () => {
   it("a city list that names a primary place is not dropped as non-US; foreign-only lists still are", () => {
     const run = (location: string) =>
@@ -626,6 +666,18 @@ describe("non-US markers match whole words (a 'Remote (UK)' role reached the boa
   it("folds accents before matching markers", () => {
     for (const location of ["São Paulo, SP", "Montréal, QC, ca", "Bogotá", "Zürich", "İstanbul - Gebze", "Ciudad de México"]) {
       expect([location, isNonUs(location)]).toEqual([location, true]);
+    }
+  });
+
+  it("knows the countries and capitals the list used to lack (2026-12-01)", () => {
+    for (const location of ["Kenya", "Cape Town, South Africa", "PK - Karachi", "Doha, Qatar", "Lagos", "Ankara, Türkiye", "Yerevan", "Côte d'Ivoire"]) {
+      expect([location, isNonUs(location)]).toEqual([location, true]);
+    }
+  });
+
+  it("leaves out country names that are also US places", () => {
+    for (const location of ["Lebanon, NH", "Malta, NY", "Atlanta, Georgia", "Jamaica, NY", "Panama City, FL", "Nassau County, NY"]) {
+      expect([location, isNonUs(location)]).toEqual([location, false]);
     }
   });
 

@@ -60,6 +60,13 @@ async function getJson(url: string, init?: RequestInit): Promise<unknown> {
     if (res.ok && res.redirected && /text\/html/i.test(res.headers.get("content-type") ?? "")) {
       throw new BoardFetchError("gone", res.status);
     }
+    // A company that switched its BambooHR careers page off, or whose account
+    // is suspended: the list address is sent to the account's sign-in page or
+    // to its "suspended" page, which answer 401 to a request for JSON. There
+    // is no public board any more, so it is gone, not failing.
+    if (res.status === 401 && res.redirected && /\.bamboohr\.com\/(login\.php|settings\/account\/suspended)/i.test(res.url)) {
+      throw new BoardFetchError("gone", res.status);
+    }
     if (res.ok) {
       try {
         return await res.json();
@@ -334,6 +341,30 @@ export function workdayRemote(remoteType: string | undefined): boolean | undefin
   return undefined;
 }
 
+/**
+ * The location segment of a Workday job path, for postings whose list entry
+ * has no locationsText: "/job/Billund/Director--Head-of-AI_0000036282-1" gives
+ * "Billund", "/job/United-States---New-York---New-York-City/..." gives
+ * "United States - New York - New York City". An empty location counts as
+ * unknown and passes the location gates, so a Denmark role read as local
+ * (2026-12-01). "" when the path has no location segment.
+ */
+export function workdayPathLocation(externalPath: string | undefined): string {
+  const parts = (externalPath ?? "").split("/").filter(Boolean);
+  if (parts.length < 3 || parts[0] !== "job") return "";
+  let seg = parts[1];
+  try {
+    seg = decodeURIComponent(seg);
+  } catch {
+    // keep the raw segment
+  }
+  return seg
+    .split("---")
+    .map((s) => s.replace(/-/g, " ").replace(/\s+/g, " ").trim())
+    .join(" - ")
+    .trim();
+}
+
 /** A detail call's startDate ("2026-10-19"), when it is a real date not in the future. */
 const workdayStartDate = (startDate: unknown, now: number): string | null => {
   if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(startDate)) return null;
@@ -436,7 +467,7 @@ async function fetchWorkday(composite: string, now: number, opts?: FetchOptions)
           company: titleize(tenant),
           title: j.title!,
           url: `${base}/en-US/${site}${j.externalPath}`,
-          location: j.locationsText ?? "",
+          location: j.locationsText?.trim() || workdayPathLocation(j.externalPath),
           remote,
           posted_at: parseWorkdayPostedOn(j.postedOn, now),
         },

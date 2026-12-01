@@ -34,7 +34,7 @@ export const STAFF_WORK: Record<StaffName, string> = {
   Assessor: "scores a posting against your knowledge base and names the gaps",
   Writer: "writes the résumé, the cover letter and the answers to a form's questions",
   Networker: "shows who you know at a company and drafts a message to them",
-  "Interview Coach": "prepares an interview with you",
+  "Interview Coach": "prepares an interview with you and debriefs it afterwards",
 };
 
 /** The line about Claude followed by the six names, each with its work: the text a first run shows once. */
