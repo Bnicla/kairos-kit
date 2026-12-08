@@ -336,6 +336,53 @@ export interface RankOptions {
    * surface (a well-matched role over six weeks old was missed this way).
    */
   deepScan?: boolean;
+  /**
+   * Canonical URLs the sweep has surfaced before (the seen-ledger's keys). A
+   * refreshed posting passes the daily recency gate only when it is not here:
+   * a reopened requisition is shown once, not every time it is edited.
+   */
+  surfacedUrls?: Set<string>;
+  /**
+   * Canonical URLs the triage shortlisted on an earlier run (the ledger's
+   * ever_shortlisted entries). They rank SHORTLISTED_BEFORE_BOOST higher, so
+   * an aging role that was once judged a fit keeps reaching the triage.
+   */
+  shortlistedBefore?: Set<string>;
+}
+
+/**
+ * Found 2026-12-07: a staff role shortlisted in October was, a month later,
+ * ranked at -5 on age by the deep scan, called COMPETITIVE by the triage, and
+ * cut by the board. Worth two
+ * seniority signals: enough to keep it inside the triage's 640, not enough
+ * to outrank a fresh strong fit in the daily lane.
+ */
+export const SHORTLISTED_BEFORE_BOOST = 16;
+
+/**
+ * Rank cost of a refreshed requisition in the daily lane, in recency points
+ * (10 a day): it ranks as if refreshed three days earlier than it was, so a
+ * posting that is new outranks one that was only reopened.
+ */
+export const REFRESH_PENALTY = 30;
+
+/**
+ * A posting older than the daily window that its ATS refreshed inside it
+ * (Greenhouse updated_at), with a seniority title, and never surfaced before.
+ * Found 2026-12-07: a staff role first published in January and reopened
+ * in November was, dated by first publication, too old for the daily lane on
+ * the day it came back. Seniority titles only: some boards refresh every
+ * posting at once (one board refreshed all of its 744 within three weeks),
+ * and the narrower shape keeps that
+ * from flooding the triage.
+ */
+export function passesAsRefreshed(p: Posting, profile: SearchProfile, opts?: RankOptions): boolean {
+  return (
+    p.refreshed_age_days !== undefined &&
+    p.refreshed_age_days <= profile.max_age_days &&
+    isPriorityShape(p.title, profile) &&
+    !opts?.surfacedUrls?.has(postingKey(p.url))
+  );
 }
 
 export function rankScore(p: Posting, profile: SearchProfile, reasons: string[], opts?: RankOptions): number {
@@ -345,8 +392,16 @@ export function rankScore(p: Posting, profile: SearchProfile, reasons: string[],
     if (opts?.deepScan) {
       // Gentle penalty (~0.5/day, capped): an aged strong fit competes on
       // fit instead of dropping off the bottom, but fresh peers still win.
-      score -= Math.min(p.age_days, 60) * 0.5;
-      if (p.age_days > profile.max_age_days) reasons.push(`open ${p.age_days}d (outside the daily window)`);
+      // A refreshed requisition is aged from its refresh.
+      const age = Math.min(p.age_days, p.refreshed_age_days ?? Infinity);
+      score -= Math.min(age, 60) * 0.5;
+      if (p.refreshed_age_days !== undefined && p.refreshed_age_days < p.age_days) {
+        reasons.push(`refreshed ${p.refreshed_age_days}d ago (first posted ${p.age_days}d ago)`);
+      } else if (p.age_days > profile.max_age_days) reasons.push(`open ${p.age_days}d (outside the daily window)`);
+    } else if (p.age_days > profile.max_age_days && p.refreshed_age_days !== undefined) {
+      // Only reached for a posting that passed as refreshed (passesAsRefreshed).
+      score += (profile.max_age_days - p.refreshed_age_days) * 10 - REFRESH_PENALTY;
+      reasons.push(`refreshed ${p.refreshed_age_days}d ago (first posted ${p.age_days}d ago)`);
     } else {
       score += (profile.max_age_days - p.age_days) * 10;
       if (p.age_days <= 2) reasons.push("posted in the last 2 days");
@@ -364,6 +419,10 @@ export function rankScore(p: Posting, profile: SearchProfile, reasons: string[],
       reasons.push(`watched company: ${w}`);
       break;
     }
+  }
+  if (opts?.shortlistedBefore?.has(postingKey(p.url))) {
+    score += SHORTLISTED_BEFORE_BOOST;
+    reasons.push("shortlisted on an earlier run");
   }
   for (const s of profile.seniority_terms) {
     if (hasSignal(p.title, s)) {
@@ -403,7 +462,7 @@ export interface ShapeCount {
  *   no_function_term   no function term in the title
  *   exclude_term       a function term matched, an exclude term cut it
  *   excluded_company / excluded_location / non_us   hard profile rules
- *   too_old            older than max_age_days (daily lane)
+ *   too_old            older than max_age_days (daily lane), unless refreshed (passesAsRefreshed)
  *   not_priority_shape not a priority shape (deep lane)
  *   secondary_bar      secondary location without seniority + domain signal
  *   weak_stretch       location mismatch with no seniority or domain signal
@@ -497,8 +556,10 @@ export function prefilterAndRank(
       // function-gate-matched posting) enter, keeping triage volume sane.
       if (!isPriorityShape(p.title, profile)) { drop("not_priority_shape", p); continue; }
     } else {
-      // HARD recency gate: nothing older than the window; unknown dates pass.
-      if (p.age_days !== null && p.age_days > profile.max_age_days) { drop("too_old", p); continue; }
+      // HARD recency gate: nothing older than the window; unknown dates pass,
+      // and so does a seniority-titled posting refreshed inside the window
+      // that the sweep never surfaced (passesAsRefreshed).
+      if (p.age_days !== null && p.age_days > profile.max_age_days && !passesAsRefreshed(p, profile, opts)) { drop("too_old", p); continue; }
     }
     // Secondary locations carry a HIGHER bar: only strong fits (seniority AND
     // domain signal) surface at all; the rest are dropped, not stretched.

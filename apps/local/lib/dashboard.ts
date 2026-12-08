@@ -1,4 +1,5 @@
 import matter from "@kairos/engine/front-matter";
+import { postingKey } from "@kairos/engine/sourcing/url-key";
 import { renderSafeMarkdown } from "@/lib/safe-markdown";
 import { getStore, kairosHome } from "@/store";
 import type { Store } from "@/store";
@@ -111,6 +112,8 @@ export interface SourcedRun {
   also_qualified?: SourcedPosting[];
   /** Prefilter survivors that did not reach the board (view-all page). */
   dropped?: SourcedPosting[];
+  /** Shortlisted by triage, cut by the board's size or its one card per company (also in `dropped`). */
+  held_back?: SourcedPosting[];
   /** Roles the seen-ledger had never recorded before this run. */
   new_since_last_run?: SourcedAlert[];
   /** Previously shortlisted roles that left the board un-actioned this run. */
@@ -133,7 +136,7 @@ export async function getSourcedRun(store: Store = getStore()): Promise<SourcedR
   const backlog = await store.readJson<BacklogEntry[]>(["sourcing", "backlog.json"]);
   if (!backlog?.length) return run;
   const seen = (await store.readJson<Record<string, string>>(["sourcing", "seen.json"])) ?? {};
-  const live = backlog.filter((b) => !seen[b.url.split("?")[0]]);
+  const live = backlog.filter((b) => !seen[postingKey(b.url)]);
   const { matches, stretch } = backlogBuckets(live);
   return { ...run, survivors: matches, stretch };
 }
@@ -148,13 +151,14 @@ export async function getDeepScan(): Promise<SourcedRun | null> {
   const run = await store.readJson<SourcedRun>(["sourcing", "deep-scan.json"]);
   if (!run) return null;
   const seen = (await store.readJson<Record<string, string>>(["sourcing", "seen.json"])) ?? {};
-  const live = (list?: SourcedPosting[]) => (list ?? []).filter((s) => !seen[s.url.split("?")[0]]);
+  const live = (list?: SourcedPosting[]) => (list ?? []).filter((s) => !seen[postingKey(s.url)]);
   return {
     ...run,
     survivors: live(run.survivors),
     stretch: live(run.stretch),
     also_qualified: live(run.also_qualified),
     dropped: live(run.dropped),
+    held_back: live(run.held_back),
   };
 }
 

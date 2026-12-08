@@ -75,9 +75,13 @@ export default async function SourcedPage() {
   const live = (list?: SourcedPosting[]) => (list ?? []).filter((s) => !s.captured && !s.dismissed);
   const shortlisted = [...live(run?.survivors), ...live(run?.stretch)];
   const alsoQualified = live(run?.also_qualified);
-  const dropped = live(run?.dropped);
+  // Shortlisted roles the board's size did not hold: their own section, not the rescue pile.
+  const heldBack = live(run?.held_back);
+  const heldBackUrls = new Set(heldBack.map((s) => s.url));
+  const dropped = live(run?.dropped).filter((s) => !heldBackUrls.has(s.url));
   const vanished = run?.vanished_shortlisted ?? [];
   const deepCards = [...live(deep?.survivors), ...live(deep?.stretch), ...live(deep?.also_qualified)];
+  const deepHeldBack = live(deep?.held_back);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6">
@@ -190,6 +194,22 @@ export default async function SourcedPage() {
             </section>
           )}
 
+          {heldBack.length > 0 && (
+            <section>
+              <h2 className="mb-1 text-xs font-medium uppercase tracking-wide" style={{ color: "var(--warning-fg, #b45309)" }}>
+                Shortlisted, not on the board <span className="tabular-nums">({heldBack.length})</span>
+              </h2>
+              <p className="text-muted mb-2 text-[11px]">
+                The triage shortlisted these, but the board holds a fixed number of cards and one per company. Best fit first.
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {heldBack.map((s) => (
+                  <Card key={s.url} s={s} dropped />
+                ))}
+              </div>
+            </section>
+          )}
+
           {deep && (
             <section>
               <h2 className="text-muted mb-1 text-xs font-medium uppercase tracking-wide">
@@ -207,6 +227,18 @@ export default async function SourcedPage() {
                 </div>
               ) : (
                 <div className="text-muted text-xs">Nothing live from the last deep scan (all tracked or dismissed).</div>
+              )}
+              {deepHeldBack.length > 0 && (
+                <>
+                  <p className="text-muted mb-2 mt-3 text-[11px]">
+                    Also shortlisted by the deep scan, beyond its board size or one per company <span className="tabular-nums">({deepHeldBack.length})</span>:
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {deepHeldBack.map((s) => (
+                      <Card key={s.url} s={s} dropped />
+                    ))}
+                  </div>
+                </>
               )}
             </section>
           )}

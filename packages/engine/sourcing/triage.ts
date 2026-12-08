@@ -32,6 +32,8 @@ export interface TriageRow {
   company: string;
   location: string;
   age_days: number | null;
+  /** Days since the ATS refreshed the posting, when it did (Posting.refreshed_age_days). */
+  refreshed_days?: number;
 }
 
 /**
@@ -61,6 +63,7 @@ export function prepareTriageRows(postings: RankedPosting[]): { rows: TriageRow[
       company: clean(p.company, TRIAGE_FIELD_CAPS.company),
       location: clean(p.location, TRIAGE_FIELD_CAPS.location),
       age_days: p.age_days,
+      ...(p.refreshed_age_days !== undefined ? { refreshed_days: p.refreshed_age_days } : {}),
     });
   }
   return { rows, stats };
@@ -78,7 +81,7 @@ export function buildTriagePrompt(
   const rows = safe
     .map(
       (p) =>
-        `- url: ${p.url}\n  title: ${p.title}\n  company: ${p.company}\n  location: ${p.location || "n/a"}\n  posted: ${p.age_days === null ? "unknown" : `${p.age_days}d ago`}`,
+        `- url: ${p.url}\n  title: ${p.title}\n  company: ${p.company}\n  location: ${p.location || "n/a"}\n  posted: ${p.age_days === null ? "unknown" : `${p.age_days}d ago`}${p.refreshed_days !== undefined ? ` (reopened or refreshed ${p.refreshed_days}d ago)` : ""}`,
     )
     .join("\n");
   const rules = triageRules?.length
@@ -119,6 +122,9 @@ export function parseTriageResponse(text: string, validUrls: Set<string>): Map<s
 }
 
 const BAND_ORDER: Record<string, number> = { STRONG: 0, COMPETITIVE: 1, DEVELOPING: 2, WEAK: 3 };
+
+/** Sort position of a triage band: STRONG first, no band last. */
+export const bandOrder = (band: string | undefined): number => BAND_ORDER[band ?? ""] ?? 4;
 
 /**
  * Keep only SHORTLISTed postings, attach band + one-liner, order by band then

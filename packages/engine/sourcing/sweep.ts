@@ -28,6 +28,7 @@ import { postingKey } from "./url-key";
 import { allTriageRules, feedSearchTerms } from "./search-profile";
 import {
   applyTriage,
+  bandOrder,
   buildTriagePrompt,
   parseTriageResponse,
   type TriageGuardStats,
@@ -60,6 +61,14 @@ export interface SweepInput {
    * permanently invisible to the capped daily sweep (2026-09-27).
    */
   deepScan?: boolean;
+  /**
+   * Canonical URLs the sweep surfaced in earlier runs (the seen-ledger's keys).
+   * A refreshed requisition passes the daily recency gate only when it is not
+   * here (filter.ts passesAsRefreshed). Absent: every refreshed one passes.
+   */
+  surfacedUrls?: Set<string>;
+  /** Canonical URLs shortlisted on an earlier run (the ledger's ever_shortlisted entries); they rank higher (filter.ts). */
+  shortlistedBefore?: Set<string>;
   /**
    * Filled with the canonical URL (no query string) of every posting fetched
    * this run, before any filtering. Lets the seen-ledger tell a role that
@@ -225,6 +234,16 @@ export interface SweepResultFile {
    * dropped. Each carries a `drop_reason`. Ranked best-first, bounded.
    */
   dropped: RankedPosting[];
+  /**
+   * Roles the triage SHORTLISTED that the board's size did not hold: cut by
+   * the board cap (below_cut) or by the one-card-per-company rule
+   * (same_company). Best band first, then rank. They stay in `dropped` too
+   * (the ledger and the connector read it); this list is what the page shows
+   * on its own. Found 2026-12-07: a staff role the deep scan shortlisted as
+   * COMPETITIVE was cut below 25 STRONG cards, and the deep scan's cut roles
+   * were shown nowhere.
+   */
+  held_back?: RankedPosting[];
 }
 
 /** Board registry entry from a job-ad URL, for the ATSes with public feeds. */
@@ -258,7 +277,12 @@ const ghId = (u: string): string | null =>
 export function rankable(profile: SearchProfile, deepScan = false): (p: Posting) => boolean {
   return (p) =>
     passesFunctionGate(p.title, profile) &&
-    (deepScan ? isPriorityShape(p.title, profile) : p.age_days === null || p.age_days <= profile.max_age_days);
+    (deepScan
+      ? isPriorityShape(p.title, profile)
+      : p.age_days === null ||
+        p.age_days <= profile.max_age_days ||
+        // A refreshed requisition may still pass (passesAsRefreshed; the seen check is the filter's).
+        ((p.refreshed_age_days ?? Infinity) <= profile.max_age_days && isPriorityShape(p.title, profile)));
 }
 
 /**
@@ -480,6 +504,8 @@ export async function runSourcingSweep(input: SweepInput): Promise<SweepResultFi
 
   const pre = prefilterAndRank(all, input.profile, input.seenUrls, input.knownApplications, {
     deepScan: input.deepScan,
+    surfacedUrls: input.surfacedUrls,
+    shortlistedBefore: input.shortlistedBefore,
   });
   const survivors = pre.survivors.filter(notTracked);
   const stretch = pre.stretch.filter(notTracked);
@@ -626,6 +652,12 @@ export async function runSourcingSweep(input: SweepInput): Promise<SweepResultFi
     .slice(0, ALSO_QUALIFIED_CAP);
   const alsoQualifiedUrls = new Set(alsoQualified.map((p) => p.url));
 
+  const HELD_BACK_CAP = 100;
+  const heldBack = allDropped
+    .filter((p) => verdicts.get(p.url)?.verdict === "SHORTLIST" && (p.drop_reason === "below_cut" || p.drop_reason === "same_company"))
+    .sort((a, b) => bandOrder(a.guess_band) - bandOrder(b.guess_band) || b.rank_score - a.rank_score)
+    .slice(0, HELD_BACK_CAP);
+
   return {
     version: 1,
     mode: input.deepScan ? "deep" : "daily",
@@ -645,5 +677,6 @@ export async function runSourcingSweep(input: SweepInput): Promise<SweepResultFi
     stretch: finalStretch.list,
     also_qualified: alsoQualified,
     dropped: dropped.filter((p) => !alsoQualifiedUrls.has(p.url)),
+    held_back: heldBack,
   };
 }

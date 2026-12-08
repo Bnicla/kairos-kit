@@ -107,6 +107,9 @@ describe("runSourcingSweep filter_stats", () => {
     expect(f.routed_to_stretch).toEqual({ count: 1, priority: 1 });
     expect(f.on_board).toEqual({ count: 4, priority: 1 }); // Acme, Initech, Vandelay + Umbrella (stretch)
 
+    // Shortlisted but held back by one card per company: listed on their own (2026-12-07).
+    expect(result.held_back!.map((p) => [p.company, p.drop_reason])).toEqual([["Initech", "same_company"], ["Initech", "same_company"]]);
+
     // Nothing disappears unaccounted.
     const total = Object.values(g).reduce((s, c) => s + c.removed, 0);
     expect(total + f.on_board.count).toBe(f.input);

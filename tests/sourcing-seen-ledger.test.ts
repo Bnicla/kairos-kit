@@ -254,12 +254,14 @@ describe("posting identity across Workday site-name spellings (2026-11-06)", () 
   const UPPER = "https://acme.wd5.myworkdayjobs.com/en-US/Acme_Careers_External/job/Remote-USA/Principal-PM_R000001-1";
   const LOWER = "https://acme.wd5.myworkdayjobs.com/en-US/acme_careers_external/job/Remote-USA/Principal-PM_R000001-1";
 
-  it("postingKey folds case for Workday and SmartRecruiters only", async () => {
+  it("postingKey folds case for Workday, SmartRecruiters and Ashby only", async () => {
     const { postingKey } = await import("@kairos/engine/sourcing/url-key");
     expect(postingKey(UPPER)).toBe(postingKey(LOWER));
     expect(postingKey("https://jobs.smartrecruiters.com/Canva/123?x=1")).toBe(postingKey("https://jobs.smartrecruiters.com/canva/123"));
-    // Greenhouse/Ashby ids are case-sensitive: left exact.
-    expect(postingKey("https://jobs.ashbyhq.com/Acme/AbC?src=1")).toBe("https://jobs.ashbyhq.com/Acme/AbC");
+    // Ashby board names fold and its ids are lowercase UUIDs (checked 2026-12-07: /ashby/, /Ashby/ and /ASHBY/ all answer).
+    expect(postingKey("https://jobs.ashbyhq.com/Acme/AbC?src=1")).toBe("https://jobs.ashbyhq.com/acme/abc");
+    // Greenhouse paths are case-sensitive: left exact.
+    expect(postingKey("https://boards.greenhouse.io/Acme/jobs/1?src=1")).toBe("https://boards.greenhouse.io/Acme/jobs/1");
   });
 
   it("a shortlisted Workday role seen again under the other spelling is neither new nor vanished", () => {

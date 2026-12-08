@@ -14,11 +14,17 @@
  *   npm -w kairos-local run harvest-registry -- --pages 60 (more coverage; harvests now)
  *   npm -w kairos-local run harvest-registry -- --only bamboohr (one ATS; harvests now)
  *   npm -w kairos-local run harvest-registry -- --seed     (maintainers: rewrite the tracked list instead)
+ *
+ * A failed index page is retried (5xx, 429, network) with a growing pause. A
+ * harvest that still has a failed page, or that covered only some ATSes
+ * (--only), adds the boards it found but keeps the harvested_at of the last
+ * complete harvest, records the attempt under incomplete_harvest, and exits 1.
  */
 import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { harvestBase, isNonPublicBoard, registryKey, registryNeedsHarvest, REGISTRY_STALE_DAYS, type RegistryFile } from "@kairos/engine/sourcing/registry-loader";
+import { harvestBase, isNonPublicBoard, parseRegistry, registryKey, registryNeedsHarvest, REGISTRY_STALE_DAYS, type RegistryFile } from "@kairos/engine/sourcing/registry-loader";
+import { fetchIndex, fetchPageCount, harvestDate, parseIndexPage, type PatternOutcome, type RetryOptions } from "@kairos/engine/sourcing/harvest";
 import { kairosHome } from "../../local/store/local-fs";
 
 const SEED = join(dirname(fileURLToPath(import.meta.url)), "../../../packages/engine/sourcing/registry.json");
@@ -119,53 +125,19 @@ const PATTERNS: Pattern[] = [
 const ONLY = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 
 async function latestCrawl(): Promise<string> {
-  const res = await fetch("https://index.commoncrawl.org/collinfo.json");
-  const info = (await res.json()) as { id: string }[];
-  return info[0].id;
+  const reply = await fetchIndex("https://index.commoncrawl.org/collinfo.json", { ...RETRY, timeoutMs: 60_000 });
+  if (reply.kind !== "ok") {
+    console.error(`▸ The Common Crawl index did not answer (${reply.kind === "failed" ? reply.reason : "404"}); nothing written.`);
+    process.exit(1);
+  }
+  return (JSON.parse(reply.body) as { id: string }[])[0].id;
 }
 
-async function fetchPage(crawl: string, query: string, page: number): Promise<string[]> {
-  const url = `https://index.commoncrawl.org/${crawl}-index?url=${encodeURIComponent(query)}&output=json&fl=url&page=${page}`;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      // Wildcard-domain queries (*.bamboohr.com, *.myworkdayjobs.com) stream one
-      // large page slowly; 60s cut them off mid-response (2026-10-13).
-      const res = await fetch(url, { signal: AbortSignal.timeout(300_000) });
-      if (res.status === 404) return []; // past the last page
-      if (res.status === 503) {
-        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
-        continue;
-      }
-      if (!res.ok) return [];
-      const text = await res.text();
-      return text
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          try {
-            return (JSON.parse(line) as { url: string }).url;
-          } catch {
-            return "";
-          }
-        })
-        .filter(Boolean);
-    } catch {
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-  }
-  return [];
-}
+// Pause before the first retry, doubled after each; tests set it near zero.
+const RETRY: RetryOptions = { baseDelayMs: Number(process.env.KAIROS_HARVEST_RETRY_BASE_MS) || undefined };
 
-async function numPages(crawl: string, query: string): Promise<number> {
-  const url = `https://index.commoncrawl.org/${crawl}-index?url=${encodeURIComponent(query)}&output=json&showNumPages=true`;
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    const data = (await res.json()) as { pages?: number };
-    return data.pages ?? 1;
-  } catch {
-    return 1;
-  }
-}
+const indexUrl = (crawl: string, query: string, extra: string) =>
+  `https://index.commoncrawl.org/${crawl}-index?url=${encodeURIComponent(query)}&output=json&${extra}`;
 
 const crawl = await latestCrawl();
 console.log(`▸ Using crawl ${crawl}; up to ${MAX_PAGES_PER_PATTERN} index pages per pattern`);
@@ -174,32 +146,79 @@ const registry = new Map<string, { ats: string; slug: string }>();
 for (const e of harvestBase(dataCopy, seed)) registry.set(regKey(e.ats, e.slug), e);
 console.log(`▸ Merging into existing registry (${registry.size} entries)`);
 
+const outcomes: PatternOutcome[] = [];
 for (const pattern of PATTERNS) {
   if (ONLY && pattern.ats !== ONLY) continue;
-  const total = await numPages(crawl, pattern.query);
+  const total = await fetchPageCount(indexUrl(crawl, pattern.query, "showNumPages=true"), RETRY);
+  if (total === null) {
+    // Without the page count the sample cannot be spread over the index; the
+    // pattern counts as failed instead of as one page (before 2026-12-07).
+    outcomes.push({ ats: pattern.ats, pages: 1, failed_pages: 1, new_boards: 0 });
+    console.log(`  ${pattern.ats}: the index did not answer the page count; skipped, counted as failed`);
+    continue;
+  }
   // Sample pages evenly across the alphabetically-ordered index for coverage.
   const take = Math.min(MAX_PAGES_PER_PATTERN, total);
   const step = total / take;
   const pages = [...new Set(Array.from({ length: take }, (_, i) => Math.floor(i * step)))];
-  let found = 0;
-  for (const page of pages) {
-    const urls = await fetchPage(crawl, pattern.query, page);
-    for (const u of urls) {
+  const outcome: PatternOutcome = { ats: pattern.ats, pages: pages.length, failed_pages: 0, new_boards: 0 };
+  outcomes.push(outcome);
+  for (const [i, page] of pages.entries()) {
+    const reply = await fetchIndex(indexUrl(crawl, pattern.query, `fl=url&page=${page}`), RETRY);
+    if (reply.kind === "failed") {
+      outcome.failed_pages++;
+      console.log(`\n  ${pattern.ats}: page ${page} failed (${reply.reason})`);
+    }
+    for (const u of reply.kind === "ok" ? parseIndexPage(reply.body) : []) {
       const slug = pattern.extract(u);
       if (!slug) continue;
       const key = regKey(pattern.ats, slug);
       if (!registry.has(key)) {
         registry.set(key, { ats: pattern.ats, slug });
-        found++;
+        outcome.new_boards++;
       }
     }
-    process.stdout.write(`\r  ${pattern.ats}: ${found} new slugs (${pages.indexOf(page) + 1}/${pages.length} pages, ${total} total in index)`);
+    process.stdout.write(
+      `\r  ${pattern.ats}: ${outcome.new_boards} new slugs (${i + 1}/${pages.length} pages, ${outcome.failed_pages} failed, ${total} total in index)`,
+    );
   }
   console.log();
 }
 
 const entries = [...registry.values()].filter((e) => !isNonPublicBoard(e)).sort((a, b) => `${a.ats}:${a.slug}`.localeCompare(`${b.ats}:${b.slug}`));
+// The raw file, not parseRegistry's copy: that keeps only the date and the entries.
+const previousFile = (TO_SEED || !parseRegistry(dataCopy) ? seed : dataCopy) as RegistryFile & { crawl?: string };
+const { harvested_at, complete } = harvestDate({
+  outcomes,
+  allPatterns: !ONLY,
+  previous: previousFile.harvested_at,
+  now: new Date().toISOString(),
+});
 mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, JSON.stringify({ version: 1, harvested_at: new Date().toISOString(), crawl, entries }, null, 1));
+writeFileSync(
+  OUT,
+  JSON.stringify(
+    {
+      version: 1,
+      harvested_at,
+      // The crawl of the last complete harvest; the boards found by an
+      // incomplete one are kept, and the attempt is recorded beside it.
+      crawl: complete ? crawl : previousFile.crawl ?? crawl,
+      ...(complete ? {} : { incomplete_harvest: { at: new Date().toISOString(), crawl, only: ONLY ?? undefined, outcomes } }),
+      entries,
+    },
+    null,
+    1,
+  ),
+);
 const byAts = entries.reduce<Record<string, number>>((acc, e) => ((acc[e.ats] = (acc[e.ats] ?? 0) + 1), acc), {});
-console.log(`✓ ${OUT}: ${entries.length} boards`, byAts);
+console.log(`${complete ? "✓" : "⚠️ "} ${OUT}: ${entries.length} boards`, byAts);
+for (const o of outcomes) console.log(`  ${o.ats.padEnd(16)} ${String(o.new_boards).padStart(5)} new · ${o.failed_pages}/${o.pages} pages failed`);
+if (!complete) {
+  const failed = outcomes.filter((o) => o.failed_pages > 0).map((o) => o.ats);
+  console.error(
+    `⚠️  Harvest incomplete${ONLY ? ` (only ${ONLY} was harvested)` : ""}${failed.length ? `; failed pages in: ${failed.join(", ")}` : ""}. ` +
+      `The boards found were added, but harvested_at stays ${harvested_at ?? "unset"}, so the staleness warning stays until a complete harvest.`,
+  );
+  process.exitCode = ONLY && !failed.length ? 0 : 1;
+}

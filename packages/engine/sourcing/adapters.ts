@@ -113,11 +113,18 @@ const ageDays = (posted: string | null, now: number): number | null =>
   posted === null ? null : Math.max(0, Math.floor((now - new Date(posted).getTime()) / 86_400_000));
 
 function mk(
-  base: Omit<Posting, "age_days" | "remote"> & { remote?: boolean },
+  base: Omit<Posting, "age_days" | "remote" | "refreshed_age_days"> & { remote?: boolean },
   now: number,
 ): Posting {
   const remote = base.remote ?? /remote|anywhere|distributed/i.test(base.location);
-  return { ...base, remote, age_days: ageDays(base.posted_at, now) };
+  const { refreshed_at, ...rest } = base;
+  const posting: Posting = { ...rest, remote, age_days: ageDays(base.posted_at, now) };
+  // A refresh counts when it came at least a day after the first publication.
+  if (refreshed_at && base.posted_at && Date.parse(refreshed_at) - Date.parse(base.posted_at) >= 86_400_000) {
+    posting.refreshed_at = refreshed_at;
+    posting.refreshed_age_days = ageDays(refreshed_at, now)!;
+  }
+  return posting;
 }
 
 const titleize = (slug: string) =>
@@ -145,6 +152,11 @@ async function fetchGreenhouse(slug: string, now: number): Promise<Posting[]> {
           // edit, so a months-old req looked fresh (one board, June → "2 days",
           // 2026-11-02); it stays only as the fallback for boards without it.
           posted_at: iso(j.first_published ?? j.updated_at ?? null),
+          // ...and as the refresh date: a requisition reopened months after it
+          // was first published (2026-12-07: one first published in January,
+          // refreshed in November) is new to the market. The filter decides
+          // what it counts for.
+          refreshed_at: j.first_published ? iso(j.updated_at ?? null) ?? undefined : undefined,
         },
         now,
       ),

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { getStore } from "@/store";
 import { removeIndexEntry, updateMeta, type ApplicationStatus, type ApplicationMeta } from "@kairos/engine/applications";
 import { MESSAGE_STATES, setReferralMessageState, type MessageState } from "@kairos/engine/referral-messages";
+import { postingKey } from "@kairos/engine/sourcing/url-key";
 
 /** Change an application's status (the pipeline action). */
 export async function setStatusAction(formData: FormData) {
@@ -153,7 +154,7 @@ export async function dismissSourcedAction(formData: FormData) {
   const store = getStore();
 
   const seen = (await store.readJson<Record<string, string>>(["sourcing", "seen.json"])) ?? {};
-  seen[url.split("?")[0]] = new Date().toISOString();
+  seen[postingKey(url)] = new Date().toISOString();
   await store.writeJson(["sourcing", "seen.json"], seen);
 
   type Flagged = { url: string; dismissed?: boolean };

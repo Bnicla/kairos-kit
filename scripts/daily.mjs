@@ -22,7 +22,8 @@ export const STEPS = [
   // A failed harvest is not a failed run: the search uses the job-board list it has.
   { name: "harvest-registry", script: "harvest-registry.mts", args: [], onFail: null },
   { name: "sourcing-run", script: "sourcing-run.mts", args: [], onFail: "failed" },
-  { name: "sourcing-run", label: "deep scan (Mondays)", script: "sourcing-run.mts", args: ["--deep"], onFail: "degraded", when: "monday" },
+  // The weekly deep scan: the script runs it when the last one is six days old or more (a Mac asleep on Monday no longer skips the week).
+  { name: "sourcing-run", label: "deep scan (weekly, when due)", script: "sourcing-run.mts", args: ["--deep-if-due"], onFail: "degraded" },
   { name: "dream-watch", script: "dream-watch.mts", args: [], onFail: "degraded", when: "shipped" },
 ];
 
@@ -85,7 +86,6 @@ export function runDaily({ kit, home, runStep, write, now = () => new Date() }) 
   let status = "ok";
   write(`=== Kairos daily routine: ${localStamp(now())} ===`);
   for (const step of STEPS) {
-    if (step.when === "monday" && now().getDay() !== 1) continue;
     if (step.when === "shipped" && !existsSync(join(kit, "apps", "local", "scripts", step.script))) continue;
     write(`--- ${step.label ?? step.name} ---`);
     if (runStep(step)) continue;

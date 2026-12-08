@@ -22,6 +22,15 @@ export interface Posting {
   /** Age in days at fetch time; null when posted_at is null. */
   age_days: number | null;
   /**
+   * When the feed says the posting changed after it was first published (Greenhouse
+   * updated_at), at least a day later: an old requisition reopened or refreshed. Absent
+   * when the feed gives no such date or it adds nothing to posted_at. posted_at keeps
+   * the first publication, so the posting's age stays true.
+   */
+  refreshed_at?: string;
+  /** Days since refreshed_at, at fetch time; set with refreshed_at. */
+  refreshed_age_days?: number;
+  /**
    * The day (YYYY-MM-DD) the posting's job board last answered the reading that listed it. Set where
    * the postings come from a list read ahead of the search (the hosted connector's daily list, which
    * keeps a board's rows for a few days when the board does not answer); absent where a run reads the

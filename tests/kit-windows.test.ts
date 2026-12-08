@@ -174,18 +174,18 @@ describe.skipIf(!DAILY)("scripts/daily.mjs (the daily routine on Windows)", () =
     const lines: string[] = [];
     const status = runDaily({ kit, home, runStep: (s) => (ran.push([s.script, ...s.args].join(" ")), true), write: (l) => lines.push(l), now: tuesday });
     expect(status).toBe("ok");
-    expect(ran).toEqual(["prune-closed-listings.mts", "harvest-registry.mts", "sourcing-run.mts", "dream-watch.mts"]);
+    expect(ran).toEqual(["prune-closed-listings.mts", "harvest-registry.mts", "sourcing-run.mts", "sourcing-run.mts --deep-if-due", "dream-watch.mts"]);
     expect(lines[0]).toBe("=== Kairos daily routine: 2026-11-17 08:15:00 ===");
     expect(lines.at(-1)).toBe("=== done: 08:15:00 ===");
     expect(heartbeat().status).toBe("ok");
     expect(heartbeat().last_run).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   });
 
-  it("adds the deep scan on Mondays, and leaves out a step the Kit does not ship", async () => {
+  it("asks for the deep scan every day (the script runs it when due), and leaves out a step the Kit does not ship", async () => {
     const { runDaily } = await load();
     const ran: string[] = [];
     runDaily({ kit, home, runStep: (s) => (ran.push([s.script, ...s.args].join(" ")), true), write: () => {}, now: monday });
-    expect(ran).toEqual(["prune-closed-listings.mts", "harvest-registry.mts", "sourcing-run.mts", "sourcing-run.mts --deep"]);
+    expect(ran).toEqual(["prune-closed-listings.mts", "harvest-registry.mts", "sourcing-run.mts", "sourcing-run.mts --deep-if-due"]);
   });
 
   it("a failed search is a failed run, a failed harvest is not, and a later smaller failure does not hide it", async () => {

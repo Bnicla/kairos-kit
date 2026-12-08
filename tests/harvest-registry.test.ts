@@ -50,9 +50,9 @@ globalThis.fetch = async (url) => {
       env: { ...process.env, KAIROS_HOME: home, NODE_OPTIONS: `--import ${pathToFileURL(stub).href}` },
     });
   const dataCopy = () => join(home, "sourcing", "registry.json");
-  const writeDataCopy = (harvested_at: string) => {
+  const writeDataCopy = (harvested_at: string, crawl?: string) => {
     mkdirSync(join(home, "sourcing"), { recursive: true });
-    writeFileSync(dataCopy(), JSON.stringify({ version: 1, harvested_at, entries: [{ ats: "ashby", slug: "onlyinthedatacopy" }] }));
+    writeFileSync(dataCopy(), JSON.stringify({ version: 1, harvested_at, crawl, entries: [{ ats: "ashby", slug: "onlyinthedatacopy" }] }));
   };
 
   it("does nothing when the data-folder copy is under 30 days old", () => {
@@ -78,6 +78,42 @@ globalThis.fetch = async (url) => {
     expect(keys.has("greenhouse:madeupboardzz")).toBe(true); // found by the harvest
     expect(keys.has("ashby:onlyinthedatacopy")).toBe(true); // kept from the data copy
     expect(out.entries.length).toBeGreaterThanOrEqual(seedCount + 2); // and every board of the tracked list
+  }, 60_000);
+
+  it("keeps the old date and exits 1 when an index page fails every retry (2026-12-07)", () => {
+    writeDataCopy("2020-01-01T00:00:00Z", "CC-OLD");
+    const failing = join(home, "fetch-504.mjs");
+    writeFileSync(
+      failing,
+      `globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.includes("collinfo.json")) return new Response(JSON.stringify([{ id: "CC-TEST" }]));
+  if (u.includes("showNumPages")) return new Response(JSON.stringify({ pages: 1 }));
+  if (u.includes("ashbyhq")) return new Response("", { status: 504 });
+  return new Response(JSON.stringify({ url: "https://boards.greenhouse.io/madeupboardzz/jobs/1" }) + "\\n");
+};
+`,
+    );
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, ["--import", "tsx", SCRIPT, "--force"], {
+        cwd: ROOT,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KAIROS_HOME: home, KAIROS_HARVEST_RETRY_BASE_MS: "1", NODE_OPTIONS: `--import ${pathToFileURL(failing).href}` },
+      });
+    } catch (e) {
+      status = (e as { status: number }).status;
+      stderr = String((e as { stderr: string }).stderr);
+    }
+    expect(status).toBe(1);
+    expect(stderr).toMatch(/Harvest incomplete.*ashby/);
+    const out = JSON.parse(readFileSync(dataCopy(), "utf8"));
+    expect(out.harvested_at).toBe("2020-01-01T00:00:00Z");
+    expect(out.crawl).toBe("CC-OLD"); // the crawl of the last complete harvest
+    expect(out.incomplete_harvest.outcomes.find((o: { ats: string }) => o.ats === "ashby").failed_pages).toBe(1);
+    expect(out.entries.some((e: { slug: string }) => e.slug === "madeupboardzz")).toBe(true); // what was found is kept
   }, 60_000);
 
   it("creates the data-folder copy on a first forced run", () => {

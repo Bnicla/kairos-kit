@@ -1,4 +1,5 @@
 import type { ApplicationMeta } from "@kairos/engine/applications";
+import { postingKey } from "@kairos/engine/sourcing/url-key";
 
 /**
  * Weekly board clean-up plan (user request, 2026-10-25: "run the usual clean up
@@ -63,7 +64,7 @@ export function planCleanup(
 
   for (const m of metas) {
     onBoard.add(`${norm(m.company)}|${norm(m.role)}`);
-    if (m.source_url) onBoard.add(m.source_url.split("?")[0]);
+    if (m.source_url) onBoard.add(postingKey(m.source_url));
     if (m.archived) continue;
     const idle = days(m.updated_at, now);
     if (CLOSED.has(m.status)) {
@@ -84,7 +85,7 @@ export function planCleanup(
   }
 
   for (const s of backlog) {
-    const url = s.url.split("?")[0];
+    const url = postingKey(s.url);
     if (seenUrls.has(url)) continue;
     if (onBoard.has(url) || onBoard.has(`${norm(s.company)}|${norm(s.title)}`))
       plan.dismissSourced.push({ url, company: s.company, title: s.title, why: "already on the board" });

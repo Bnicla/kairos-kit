@@ -10,6 +10,9 @@
  *   npm -w kairos-local run sourcing-run -- --deep             (weekly deep scan:
  *     no recency cap, age ranks instead of gating, priority shapes only;
  *     writes deep-scan.json and leaves last-run.json/backlog untouched)
+ *   npm -w kairos-local run sourcing-run -- --deep-if-due
+ *     (the deep scan, only when deep-scan.json is DEEP_SCAN_DUE_DAYS old or
+ *     older or missing; the daily routines call this every day)
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -43,7 +46,24 @@ const argIdx = process.argv.indexOf("--max-boards");
 const MAX_BOARDS = argIdx > -1 ? parseInt(process.argv[argIdx + 1], 10) : undefined;
 // Deep scan (weekly): no recency cap, age as a ranking penalty, priority
 // shapes only. Its own output file so the daily board is never overwritten.
-const DEEP = process.argv.includes("--deep");
+const DEEP_IF_DUE = process.argv.includes("--deep-if-due");
+const DEEP = process.argv.includes("--deep") || DEEP_IF_DUE;
+// The deep scan is weekly. It used to run when the clock said Monday (UTC),
+// but GitHub starts the scheduled run hours late: the Monday runs of
+// 2026-11-23 and 2026-11-30 started on Tuesday (UTC) or failed, and no deep
+// scan ran from 2026-11-16 to 2026-12-07. Now it runs whenever the last one is
+// six days old or more, whichever day that is.
+const DEEP_SCAN_DUE_DAYS = 6;
+if (DEEP_IF_DUE) {
+  let last: string | undefined;
+  try { last = (JSON.parse(readFileSync(join(OUT_DIR, "deep-scan.json"), "utf8")) as { ran_at?: string }).ran_at; } catch {}
+  const ageDays = last ? (Date.now() - Date.parse(last)) / 86_400_000 : Infinity;
+  if (ageDays < DEEP_SCAN_DUE_DAYS) {
+    console.log(`▸ Deep scan not due: the last one ran ${last!.slice(0, 16).replace("T", " ")} (under ${DEEP_SCAN_DUE_DAYS} days ago)`);
+    process.exit(0);
+  }
+  console.log(`▸ Deep scan due: ${last ? `the last one ran ${last.slice(0, 10)}` : "none on file"}`);
+}
 
 // -- Search profile: stored file wins; first run derives from profile.md ------
 mkdirSync(OUT_DIR, { recursive: true });
@@ -115,6 +135,12 @@ console.log(
     ? `▸ DEEP SCAN: sweeping up to ${MAX_BOARDS ?? registry.length} boards · NO recency cap (age ranks) · priority shapes only`
     : `▸ Sweeping up to ${MAX_BOARDS ?? registry.length} boards · recency cap ${searchProfile.max_age_days}d`,
 );
+// Read before the sweep: a refreshed requisition passes the daily window only
+// when the ledger has never held it.
+const ledgerPath = join(OUT_DIR, "sweep-seen.json");
+const previousLedger: SeenLedger = existsSync(ledgerPath)
+  ? JSON.parse(readFileSync(ledgerPath, "utf8"))
+  : {};
 const liveUrls = new Set<string>();
 const unreachedBoards: RegistryEntry[] = [];
 const result = await runSourcingSweep({
@@ -124,6 +150,8 @@ const result = await runSourcingSweep({
   extraBoards,
   profile: searchProfile,
   seenUrls,
+  surfacedUrls: new Set(Object.keys(previousLedger).map(postingKey)),
+  shortlistedBefore: new Set(Object.entries(previousLedger).filter(([, e]) => e.ever_shortlisted).map(([k]) => postingKey(k))),
   knownApplications,
   profileSummary,
   deepScan: DEEP,
@@ -206,10 +234,6 @@ if (!DEEP) {
 // sweep ever see role X?" has an answer, new roles are reported as NEW, and a
 // previously shortlisted role that disappears un-actioned triggers an alert
 // instead of vanishing silently.
-const ledgerPath = join(OUT_DIR, "sweep-seen.json");
-const previousLedger: SeenLedger = existsSync(ledgerPath)
-  ? JSON.parse(readFileSync(ledgerPath, "utf8"))
-  : {};
 const firstLedgerRun = Object.keys(previousLedger).length === 0;
 const { ledger, newlySurfaced, vanishedShortlisted } = updateSeenLedger({
   previous: previousLedger,
@@ -359,6 +383,15 @@ if (result.also_qualified?.length) {
   console.log(`\n⚠️  ALSO QUALIFIED (capped, never reviewed by triage): ${result.also_qualified.length} priority-shape roles`);
   for (const p of result.also_qualified) {
     console.log(`  [${p.age_days === null ? "?" : p.age_days + "d"}] ${p.company} — ${p.title} (${p.location || "n/a"})`);
+  }
+}
+
+// Shortlisted by triage, but the board's size (or its one card per company)
+// did not hold them: listed, never dropped silently.
+if (result.held_back?.length) {
+  console.log(`\n▸ SHORTLISTED, NOT ON THE BOARD (board size or one per company): ${result.held_back.length}`);
+  for (const p of result.held_back) {
+    console.log(`  [${p.guess_band ?? "?"}|${p.age_days === null ? "?" : p.age_days + "d"}|${p.drop_reason}] ${p.company} — ${p.title} (${p.location || "n/a"})`);
   }
 }
 

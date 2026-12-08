@@ -41,10 +41,9 @@ run_status=ok
   npm -w kairos-local run harvest-registry || echo "harvest failed; sweeping with the current job-board list"
   echo "--- sourcing-run ---"
   npm -w kairos-local run sourcing-run || run_status=failed
-  if [ "$(date +%u)" = "1" ]; then
-    echo "--- deep scan (Mondays) ---"
-    npm -w kairos-local run sourcing-run -- --deep || run_status=degraded
-  fi
+  # Weekly deep scan: run when the last one is six days old or more.
+  echo "--- deep scan (weekly, when due) ---"
+  npm -w kairos-local run sourcing-run -- --deep-if-due || run_status=degraded
   if [ -f "$KIT/apps/local/scripts/dream-watch.mts" ]; then
     echo "--- dream-watch ---"
     npm -w kairos-local run dream-watch || run_status=degraded
