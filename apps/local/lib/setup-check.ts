@@ -12,6 +12,7 @@ import { childEnv } from "./child-env";
 import path from "node:path";
 import { emptySetupState } from "@kairos/engine/setup/status";
 import { claudeProgram, isRunnable, startCommand } from "./programs";
+import { modelCli, modelProgram } from "./model-cli";
 import { sofficePath } from "./pdf-render";
 
 export const DATA_FOLDERS = [
@@ -68,7 +69,8 @@ export function parseGitHubRemote(url: string): { owner: string; repo: string } 
 
 export interface InstallReport {
   node: { version: string; ok: boolean; note?: string };
-  claude_cli: { found: boolean; version?: string };
+  /** The model CLI the Kit runs in (claude, codex, agy or gemini); the name is kept from when it could only be claude. */
+  claude_cli: { found: boolean; version?: string; command?: string };
   libreoffice: { found: boolean; note: string };
   repo: {
     root: string;
@@ -103,13 +105,16 @@ export async function checkInstall(opts: { root?: string; fetchImpl?: typeof fet
   // macOS and Linux: a login shell, because the tool server's own PATH may not hold ~/.local/bin.
   // Windows has no sh: the program is looked up directly (lib/programs.ts).
   const windows = process.platform === "win32";
+  // The CLI the Kit was installed for (lib/model-cli.ts): Claude Code unless the installer recorded another.
+  const cli = modelCli();
+  const bin = cli === "claude-code" ? "claude" : cli === "codex" ? "codex" : cli === "antigravity" ? "agy" : "gemini";
   const claudeDirect = () => {
-    const start = startCommand(claudeProgram(), ["--version"]);
+    const start = startCommand(cli === "claude-code" ? claudeProgram() : modelProgram(cli), ["--version"]);
     return run(start.file, start.args, undefined, start.options);
   };
-  const claudeVersion = windows ? await claudeDirect() : ((await run("sh", ["-lc", "command -v claude >/dev/null && claude --version"])) ?? (await claudeDirect()));
-  const claude_cli = claudeVersion ? { found: true, version: claudeVersion.split("\n")[0] } : { found: false };
-  if (!claude_cli.found) warnings.push("The claude command was not found on PATH. The daily search needs it.");
+  const claudeVersion = windows ? await claudeDirect() : ((await run("sh", ["-lc", `command -v ${bin} >/dev/null && ${bin} --version`])) ?? (await claudeDirect()));
+  const claude_cli = claudeVersion ? { found: true, version: claudeVersion.split("\n")[0], command: bin } : { found: false, command: bin };
+  if (!claude_cli.found) warnings.push(`The ${bin} command was not found on PATH. The daily search needs it.`);
 
   const soffice =
     (windows ? null : await run("sh", ["-lc", "command -v soffice"])) ??

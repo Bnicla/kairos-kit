@@ -59,6 +59,10 @@ describe.skipIf(!zsh)("install.sh data folder", () => {
     // kit/files/install.sh in this repo, install.sh at the root of the exported kit
     const src = [join(__dirname, "..", "kit", "files", "install.sh"), join(__dirname, "..", "install.sh")].find(existsSync)!;
     cpSync(src, join(kit, "install.sh"));
+    // The installer connects the kit to the coding CLI through this helper (Claude Code, Codex, Antigravity, Gemini CLI).
+    const hosts = [join(__dirname, "..", "kit", "files", "scripts", "hosts-setup.mjs"), join(__dirname, "..", "scripts", "hosts-setup.mjs")].find(existsSync)!;
+    mkdirSync(join(kit, "scripts"), { recursive: true });
+    cpSync(hosts, join(kit, "scripts", "hosts-setup.mjs"));
   });
   afterEach(() => {
     rmSync(kit, { recursive: true, force: true });

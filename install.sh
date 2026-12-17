@@ -7,6 +7,8 @@
 #   ./install.sh --use-existing      accept a data folder that already holds a
 #                                    knowledge base this kit did not create
 #   ./install.sh --demo              start the data folder from the demo knowledge base
+#   ./install.sh --host codex        the coding CLI you use: claude-code (default when found),
+#                                    codex, antigravity or gemini-cli (scripts/hosts-setup.mjs)
 #   ./install.sh --dashboard         install the dashboard as a login service
 #   ./install.sh --daily 08:15       install the daily job search at that time
 #   ./install.sh --schedule-only --daily 08:00
@@ -29,7 +31,7 @@ set -euo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR="${KAIROS_HOME:-$HOME/Kairos}"
-YES=0 DEMO=0 DASHBOARD=0 DAILY="" SKIP_NPM=0 PORT=3000 SCHEDULE_ONLY=0 HOME_GIVEN=0 USE_EXISTING=0
+YES=0 DEMO=0 DASHBOARD=0 DAILY="" HOST="" SKIP_NPM=0 PORT=3000 SCHEDULE_ONLY=0 HOME_GIVEN=0 USE_EXISTING=0
 LAUNCHD_DIR="$HOME/Library/LaunchAgents" LOAD_SERVICES=1
 ASKED_DASHBOARD=0 ASKED_DAILY=0
 
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     --yes|-y) YES=1 ;;
     --home) HOME_DIR="$2"; HOME_GIVEN=1; shift ;;
     --demo) DEMO=1 ;;
+    --host) HOST="$2"; shift ;;
     --use-existing) USE_EXISTING=1 ;;
     --dashboard) DASHBOARD=1; ASKED_DASHBOARD=1 ;;
     --no-dashboard) DASHBOARD=0; ASKED_DASHBOARD=1 ;;
@@ -47,7 +50,7 @@ while [ $# -gt 0 ]; do
     --schedule-only) SCHEDULE_ONLY=1 ;;
     --port) PORT="$2"; shift; [[ "$PORT" == <1024-65535> ]] || { print -u2 "--port takes a number from 1024 to 65535."; exit 1; } ;;
     --launchd-dir) LAUNCHD_DIR="$2"; LOAD_SERVICES=0; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -113,10 +116,24 @@ NODE_OK="$(node -p 'const [a,b]=process.versions.node.split(".").map(Number); (a
 ok "Node $(node -v)"
 NODE_DIR="$(dirname "$(command -v node)")"
 
-if command -v claude >/dev/null; then
-  ok "Claude Code CLI: $(claude --version 2>/dev/null | head -1)"
+# The coding CLI Kairos runs inside: Claude Code, Codex, Antigravity or Gemini CLI (scripts/hosts-setup.mjs).
+FOUND=("${(@f)$(node "$KIT/scripts/hosts-setup.mjs" --detect)}")
+FOUND=(${FOUND:#})
+if [ -n "$HOST" ]; then
+  HOST="$(node -e 'import(process.argv[1]).then(m=>process.stdout.write(m.parseHost(process.argv[2])??""))' "$KIT/scripts/hosts-setup.mjs" "$HOST")"
+  [ -n "$HOST" ] || fail "--host takes one of: claude-code, codex, antigravity, gemini-cli"
+elif [ ${#FOUND} -gt 1 ] && [ "$YES" = 0 ] && [ -t 0 ]; then
+  echo "Coding CLIs found: ${FOUND[*]}"
+  read "HOST?Which one will you use Kairos in? [default ${FOUND[1]}] "
+  HOST="${HOST:-${FOUND[1]}}"
+  (( ${FOUND[(Ie)$HOST]} )) || fail "Not one of: ${FOUND[*]}"
 else
-  warn "Claude Code CLI not found. Install it (https://claude.com/claude-code) and sign in with a Claude Pro or Max plan; Kairos runs inside it."
+  HOST="${FOUND[1]:-claude-code}"
+fi
+if (( ${FOUND[(Ie)$HOST]} )); then
+  ok "$HOST found: Kairos runs inside it"
+else
+  warn "$HOST not found. Install it and sign in before you start Kairos: Claude Code with a Claude plan, Codex with a ChatGPT plan, Antigravity or Gemini CLI with a Google account."
 fi
 
 if [ -x /Applications/LibreOffice.app/Contents/MacOS/soffice ] || command -v soffice >/dev/null; then
@@ -180,6 +197,7 @@ cat > "$KIT/.mcp.json" <<JSON
 }
 JSON
 ok ".mcp.json written (MCP server 'kairos')"
+(cd "$KIT" && node scripts/hosts-setup.mjs --host "$HOST") || fail "Could not connect the kit to $HOST."
 
 # --- 5. Optional services (launchd) ---------------------------------------------------
 if [ "$ASKED_DASHBOARD" = 0 ] && ask "Run the dashboard at login (http://localhost:$PORT)?"; then DASHBOARD=1; fi
@@ -254,8 +272,6 @@ fi
 echo
 ok "Done."
 echo "Next:"
-echo "  1. cd \"$KIT\" && claude"
-echo "  2. Approve the 'kairos' MCP server when Claude Code asks."
-echo "  3. Type /setup. It asks for your documents or interviews you."
+node -e 'import(process.argv[1]).then(m=>m.nextSteps(process.argv[2],process.argv[3]).forEach((l,i)=>console.log(`  ${i+1}. ${l}`)))' "$KIT/scripts/hosts-setup.mjs" "${HOST:-claude-code}" "$KIT"
 [ "$DASHBOARD" = 1 ] || echo "  Dashboard any time: npm run dev  (http://localhost:3000)"
 echo "  Guide: docs/getting-started.md"

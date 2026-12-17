@@ -88,7 +88,7 @@ describe("record-confirm helpers", () => {
   });
 
   it("askToSave: a client without confirmations cannot save", async () => {
-    expect(await askToSave(confirmer(false, "accept"), "add a fact", "x")).toMatch(/did not offer one/);
+    expect(await askToSave(confirmer(false, "accept"), "add a fact", "x")).toMatch(/neither is available here/);
   });
 });
 
@@ -123,16 +123,16 @@ describe("Kairos MCP server: writes to the knowledge base need the user's approv
     const r = await client.callTool({ name: "save_profile", arguments: { headline: "Head of Everything" } });
     await client.close();
     expect(r.isError).toBe(true);
-    expect(text(r)).toMatch(/did not approve/);
+    expect(text(r)).toMatch(/^Nothing was saved: the user declined this change\./);
     expect(asked[0]).toContain("headline: Head of Everything");
     expect(profile()).not.toContain("Head of Everything");
   }, 60_000);
 
-  it("no confirmation support: nothing saved", async () => {
+  it("no confirmation support: nothing saved yet; the change waits for Claude's permission card (confirm_save)", async () => {
     const { client } = await connect(null);
     const r = await client.callTool({ name: "save_profile", arguments: { headline: "Head of Everything" } });
     await client.close();
-    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/^NOT SAVED YET/);
     expect(profile()).not.toContain("Head of Everything");
   }, 60_000);
 

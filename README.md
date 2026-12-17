@@ -1,7 +1,7 @@
 # Kairos Kit
 
 Kairos Kit is a job-search system that runs inside Claude Code on your own
-computer. It is built and tested on a Mac; a Windows installer is included and
+computer, or inside Codex, Antigravity or Gemini CLI (see "Other coding CLIs"). It is built and tested on a Mac; a Windows installer is included and
 is new (see "Status and limits"). It keeps a knowledge base of your career built only from what you provide:
 your résumé and other documents, a LinkedIn export, your answers to its
 questions, and notes you add. Every fact keeps its source. From that knowledge
@@ -40,8 +40,9 @@ and Claude says whose work a piece is ("the Assessor's score"). The board
 
 Your data is stored on your machine, in a data folder outside this repository
 (a folder named `Kairos` in your user folder by default: `~/Kairos`). There is no Kairos server: the parts a task needs go
-to Anthropic through Claude Code, under your own Claude plan (see "What is sent
-to AI" below), and nowhere else.
+to the maker of the model you use (Anthropic through Claude Code, OpenAI through
+Codex, Google through Antigravity or Gemini CLI), under your own plan (see "What
+is sent to AI" below), and nowhere else.
 
 ## How it works
 
@@ -58,7 +59,7 @@ Each one is written up in `docs/adr`, with the context and the costs accepted.
 |---|---|
 | [0001](docs/adr/0001-hand-rolled-agent-loop.md) | A plain tool-use loop, no agent framework. |
 | [0002](docs/adr/0002-deterministic-gates-not-llm-judges.md) | The checks that decide whether a document is saved are code, not a model's judgment. A number in a résumé must appear word for word in the source it claims. |
-| [0003](docs/adr/0003-attribution-guard-not-sanitization.md) | Against prompt injection from job postings, only the user can put a fact into the knowledge base. In the kit, every save of personal data (the knowledge base, form answers, application answers, stories, search settings) and every document read shows the user the full change, removals included, in a Claude Code confirmation the model cannot answer; nothing is saved or read without their Accept. |
+| [0003](docs/adr/0003-attribution-guard-not-sanitization.md) | Against prompt injection from job postings, only the user can put a fact into the knowledge base. In the kit, every save of personal data (the knowledge base, form answers, application answers, stories, search settings) and every document read shows the user the full change, removals included, in a Claude Code confirmation the model cannot answer; nothing is saved or read without their Accept. Where Claude Code cannot show that confirmation (the Claude desktop app), the change waits and is saved through `confirm_save`, which `.claude/settings.json` puts on the ask list, so Claude shows the user its permission card with the change and only their Allow saves it. |
 | [0004](docs/adr/0004-provenance-memory-model.md) | Memory is readable Markdown where every fact is tagged with its source, not a vector store. Unverified facts are removed in code before evidence reaches a model; only the edit view of a role file keeps them, marked. |
 | [0005](docs/adr/0005-model-routing-and-cost.md) | One registry decides which model each task uses; tasks where quality decides the outcome use the strongest model. |
 | [0006](docs/adr/0006-structured-outputs-via-prompt-and-retry.md) | Structured output by JSON in the prompt, schema validation, and one retry with the errors fed back. |
@@ -160,10 +161,44 @@ Optional:
 
 You can also ask in plain words, for example "score this" with a job link.
 
+## Other coding CLIs: Codex, Antigravity, Gemini CLI
+
+The kit also runs inside three other coding CLIs. The installer asks which one
+you use when it finds more than one, or takes `--host`:
+
+| CLI | Install with | Plan | Commands |
+|---|---|---|---|
+| Claude Code | `./install.sh` (default) | a Claude plan | `/setup`, `/score`, ... |
+| Codex | `./install.sh --host codex` | any ChatGPT plan, or an OpenAI API key | the skills `$kairos-setup`, `$kairos-score`, ... |
+| Antigravity | `./install.sh --host antigravity` | a Google account (Google AI Pro or Ultra for more use) | ask in words, or the kairos-* skills |
+| Gemini CLI | `./install.sh --host gemini-cli` | a Gemini API key, or an organisation's Gemini Code Assist | `/setup`, `/score`, ... |
+
+On Windows it is `node install.mjs --host codex`, and so on. The installer
+records your choice in `.kairos-host`; the daily search and the dashboard then
+make their model calls through that CLI, with every tool of the model turned
+off (their prompts carry job postings).
+
+The workflows are the same. Three differences:
+
+- Each save to your knowledge base is approved in that CLI's own approval
+  prompt. For Codex the installer adds the kairos server to
+  `~/.codex/config.toml` with `approval_mode = "prompt"` for `confirm_save`;
+  for Gemini CLI it writes `~/.gemini/policies/kairos.toml`. Without that
+  setting Kairos saves nothing.
+- `/apply` needs Claude in Chrome, so it works in Claude Code only.
+- The instructions for these CLIs (`AGENTS.md`, `GEMINI.md`, `.agents/skills/`,
+  `.gemini/commands/`) are built from Claude Code's files by
+  `scripts/agent-files.mjs`. Edit `.claude/` and `CLAUDE.md`, then run
+  `node scripts/agent-files.mjs`.
+
+Claude Code is the CLI the kit is tested with most. Codex has been run with it;
+Antigravity and Gemini CLI follow their documentation and have not been run
+with the kit yet.
+
 ## What is sent to AI
 
-Claude Code sends Anthropic the parts of your knowledge base that a task needs,
-under your own Claude plan and its terms. Nothing goes to the kit's author or
+The CLI you use sends its maker (Anthropic, OpenAI or Google) the parts of your
+knowledge base that a task needs, under your own plan and its terms. Nothing goes to the kit's author or
 to any other server. The job search reads public job-board APIs (Greenhouse,
 Lever, Ashby, Workday, SmartRecruiters, BambooHR) and sends them no personal
 data.

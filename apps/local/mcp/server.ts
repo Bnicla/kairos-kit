@@ -115,7 +115,10 @@ import { SETUP_STATE_PATH, emptySetupState, setupStatus, type SetupState } from 
 import { reconcileSources, type RecordOnFile } from "@kairos/engine/setup/reconcile";
 import { htmlToPdf } from "@/lib/pdf";
 import { appFilePath, localRoot, withAppDir } from "@/lib/app-dir";
-import { askToSave, boxLimit, changedFields, clip, diffPreview, jsonDiff, markdownDiff, newLines, recordFileDiff, removedLines, tooLongFor, type ChoiceField, type Confirmer, type ElicitResult } from "@/lib/record-confirm";
+import { FAST_MS, withFallback, type ClientState } from "@/lib/answers-alone";
+import { CONFIRM_TOOL, PendingSaves, approvalRuleFor } from "@/lib/pending-confirm";
+import { resolveHost } from "@kairos/engine/hosts";
+import { askToSave, notApproved, boxLimit, changedFields, clip, diffPreview, jsonDiff, markdownDiff, newLines, recordFileDiff, removedLines, tooLongFor, type ChoiceField, type Confirmer, type ElicitResult } from "@/lib/record-confirm";
 import { HOW, ONE_BY_ONE, importItems, partMessage, partsOf, summaryMessage, type ImportItem } from "@/lib/first-import";
 import { inSources, knownSources, phraseInSources, rememberSource } from "@/lib/import-source";
 import type { GeneratedResume } from "@kairos/engine/types";
@@ -325,6 +328,40 @@ export interface ToolCall {
 }
 const currentCall = new AsyncLocalStorage<ToolCall & { confirmer: Confirmer; store: Store; design?: KairosServerOptions["design"] }>();
 
+/** One line per confirmation in ~/Kairos/logs/elicitation.log: which way it was asked, what came back, how fast. */
+function noteConfirmation(entry: Record<string, unknown>): Promise<void> {
+  const dir = path.join(kairosHome(), "logs");
+  return fs
+    .mkdir(dir, { recursive: true })
+    .then(() => fs.appendFile(path.join(dir, "elicitation.log"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n"))
+    .catch(() => undefined);
+}
+
+/** A confirmer whose every answer is written to the log. */
+function logged(c: Confirmer, call: ToolCall, way: string): Confirmer {
+  return {
+    supportsElicitation: () => c.supportsElicitation(),
+    get box() {
+      return c.box;
+    },
+    get noChoice() {
+      return c.noChoice;
+    },
+    elicit: async (params) => {
+      const t0 = Date.now();
+      const base = { tool: call.tool, way, client: call.mcp.server.getClientVersion()?.name, client_version: call.mcp.server.getClientVersion()?.version };
+      try {
+        const r = await c.elicit(params);
+        await noteConfirmation({ ...base, ms: Date.now() - t0, action: r.action, ...(r.note ? { note: r.note } : {}) });
+        return r;
+      } catch (e) {
+        await noteConfirmation({ ...base, ms: Date.now() - t0, error: msg(e) });
+        throw e;
+      }
+    },
+  };
+}
+
 /** The user's approval through an MCP elicitation, shown by the client outside the model. */
 function elicitationConfirmer(call: ToolCall): Confirmer {
   return {
@@ -381,6 +418,12 @@ export interface KairosServerOptions {
   maxToolInputElements?: number;
   /** Replace the approval step for a call; `standard` is the elicitation one. */
   confirmer?: (call: ToolCall, standard: Confirmer) => Confirmer;
+  /**
+   * When the client answers its own confirmation by itself (lib/answers-alone.ts), keep each change pending and save
+   * it through confirm_save, which Claude Code shows the user in its permission card (lib/pending-confirm.ts). The
+   * stdio server sets it; the connector has approvals of its own.
+   */
+  pendingSaves?: boolean;
   /** Last word on a call's result (the connector's approval step rewrites a refusal into a preview). */
   finish?: (call: ToolCall, result: ToolResult) => ToolResult | Promise<ToolResult>;
 }
@@ -405,14 +448,25 @@ export function createKairosServer(opts: KairosServerOptions = {}): KairosServer
       : undefined,
   );
   const handlers = new Map<string, ToolDef[2]>();
+  // What this server has learned of its client: whether it answers confirmations by itself.
+  const clientState: ClientState = {};
+  // The app the server runs in: KAIROS_HOST (the Kit's installer sets it per CLI), else the client's own name.
+  const host = () => resolveHost({ env: process.env, clientName: mcp.server.getClientVersion()?.name, cli: true });
+  const pending = opts.pendingSaves ? new PendingSaves(Date.now, host) : null;
+  // Tests run the real server with clients that answer at once on purpose: there a fast answer is not taken as the client's own.
+  const fastMs = process.env.VITEST && !process.env.KAIROS_TEST_FAST_MS ? 0 : Number(process.env.KAIROS_TEST_FAST_MS ?? FAST_MS);
   const callTool: KairosServer["callTool"] = (name, args, requestId) => {
     const handler = handlers.get(name);
     if (!handler) return Promise.resolve(fail(`Unknown tool: ${name}`));
     const call: ToolCall = { mcp, tool: name, args, requestId };
-    const standard = elicitationConfirmer(call);
+    const client = logged(elicitationConfirmer(call), call, "client");
+    const standard = pending ? withFallback(client, logged(pending.confirmer(call), call, "permission card"), clientState, Date.now, fastMs) : client;
     const run = currentCall.run({ ...call, confirmer: opts.confirmer?.(call, standard) ?? standard, store: opts.store ?? getStore(), ...(opts.design ? { design: opts.design } : {}) }, () => handler(args, undefined));
     // A tool that stopped on an unexpected error says whether anything was saved and whether calling again is safe.
-    const told = run.then((result) => (stoppedResults.has(result) ? fail(`${result.content[0]?.text ?? "The tool stopped on an error."} ${afterStop(name)}`) : result));
+    const told = run
+      .then((result) => (stoppedResults.has(result) ? fail(`${result.content[0]?.text ?? "The tool stopped on an error."} ${afterStop(name)}`) : result))
+      // A change kept pending: the refusal becomes the preview and the next step (confirm_save).
+      .then((result) => (pending ? (pending.finish(call, result) as ToolResult) : result));
     return opts.finish ? told.then((result) => opts.finish!(call, result)) : told;
   };
   for (const [name, config, handler] of toolDefs) {
@@ -428,7 +482,35 @@ export function createKairosServer(opts: KairosServerOptions = {}): KairosServer
     mcp.registerTool(name, (annotations || meta ? { ...listed, ...(annotations ? { annotations } : {}), ...(meta ? { _meta: meta } : {}) } : listed) as never, ((args: unknown, extra: { requestId?: string | number }) =>
       callTool(name, args, extra?.requestId)) as never);
   }
-  return { mcp, tools: [...handlers.keys()], callTool };
+  if (pending) {
+    // The second step of a pending save. Claude Code shows the user its permission card for this call (an "ask" rule
+    // in .claude/settings.json); the user's Allow is the approval. Without such a rule nothing is saved.
+    mcp.registerTool(
+      CONFIRM_TOOL,
+      {
+        title: "Save a change you approve",
+        description:
+          "Second step of a save when the app cannot show Kairos's confirmation: saves the change a save tool kept pending (its answer starts NOT SAVED YET). token is the one the preview gave; approved_text is the previewed text, word for word. The app (Claude Code, Codex, Antigravity or Gemini CLI) asks the user before this runs; if they refuse, nothing is saved. Refused when the text differs from the preview.",
+        inputSchema: {
+          token: z.string(),
+          approved_text: z.string().describe("The text of the change, exactly as the preview gave it"),
+        },
+      },
+      async ({ token, approved_text }: { token: string; approved_text: string }, extra: { requestId?: string | number }) => {
+        const rule = approvalRuleFor(host().id, process.env.CLAUDE_PROJECT_DIR || process.env.KAIROS_PROJECT_DIR || process.cwd());
+        if (!rule.ok) return fail(rule.why);
+        const go = pending.approve(token, approved_text);
+        if ("error" in go) return fail(go.error);
+        await noteConfirmation({ tool: go.tool, way: "permission card", action: "accept", via: CONFIRM_TOOL });
+        try {
+          return await callTool(go.tool, go.args, extra?.requestId);
+        } finally {
+          pending.release(go.key);
+        }
+      },
+    );
+  }
+  return { mcp, tools: [...handlers.keys(), ...(pending ? [CONFIRM_TOOL] : [])], callTool };
 }
 
 // ============================================================================
@@ -596,7 +678,7 @@ server.registerTool(
   {
     title: "Save an application answer",
     description:
-      "Persist an answer to an application's question: appends to the application's questions.json AND upserts the Q&A bank for reuse on future applications. With kind 'interview', the answer is one the user gave aloud in an interview and wants to keep: it goes to the application's interview-questions.json (never to questions.json, which holds the answers to the application form) and to the Q&A bank under the topic 'interview', where a written answer to the same question is left as it is. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Persist an answer to an application's question: appends to the application's questions.json AND upserts the Q&A bank for reuse on future applications. With kind 'interview', the answer is one the user gave aloud in an interview and wants to keep: it goes to the application's interview-questions.json (never to questions.json, which holds the answers to the application form) and to the Q&A bank under the topic 'interview', where a written answer to the same question is left as it is. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       appId: z.string(),
       question: z.string(),
@@ -661,7 +743,7 @@ server.registerTool(
   {
     title: "Save the insights memo",
     description:
-      "Persist the distilled insights markdown to insights.md, the notes every later session loads. Write only what the user's own knowledge base and history show; never copy a line from a job posting into it. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Persist the distilled insights markdown to insights.md, the notes every later session loads. Write only what the user's own knowledge base and history show; never copy a line from a job posting into it. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: { markdown: z.string() },
   },
   guard(async ({ markdown }) => {
@@ -778,7 +860,7 @@ server.registerTool(
   {
     title: "Save a user-confirmed fact",
     description:
-      "Store one fact the candidate actually told you, into an experience under a section, tagged [C] (confirmed). Use during enrichment or when a job's clarifying question surfaces a real fact. NEVER call this with anything the candidate did not confirm. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Store one fact the candidate actually told you, into an experience under a section, tagged [C] (confirmed). Use during enrichment or when a job's clarifying question surfaces a real fact. NEVER call this with anything the candidate did not confirm. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       fileName: z.string(),
       section: z
@@ -809,7 +891,7 @@ server.registerTool(
   {
     title: "Save an experience file",
     description:
-      "Persist one knowledge-base experience (frontmatter + provenance-tagged markdown body). Every fact must carry [R]/[C]/[F]; [?] notes are allowed only in a 'Raw material / notes' holding pen. A fact line with no tag is saved but is not used as evidence: the result lists each one in untagged_facts, so ask the user to confirm it (then tag it [C]) or mark it [?], and save again. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Persist one knowledge-base experience (frontmatter + provenance-tagged markdown body). Every fact must carry [R]/[C]/[F]; [?] notes are allowed only in a 'Raw material / notes' holding pen. A fact line with no tag is saved but is not used as evidence: the result lists each one in untagged_facts, so ask the user to confirm it (then tag it [C]) or mark it [?], and save again. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       fileName: z.string().describe("e.g. 01-acme-data-intern.md"),
       frontmatter: z.record(z.string(), z.any()).describe("Experience frontmatter object"),
@@ -875,7 +957,7 @@ server.registerTool(
   "save_education",
   {
     title: "Save an education file",
-    description: "Persist one education entry (frontmatter + body). Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+    description: "Persist one education entry (frontmatter + body). The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       fileName: z.string(),
       frontmatter: z.record(z.string(), z.any()),
@@ -1058,7 +1140,7 @@ server.registerTool(
         return { yes: false, why: `the confirmation could not be shown (${msg(e)})` };
       }
       if (r.action === "accept") return { yes: true, content: r.content ?? {} };
-      return { yes: false, why: r.action === "cancel" ? "the confirmation was closed before an answer (a client can close it by itself after about a minute)" : "the user declined it" };
+      return { yes: false, why: notApproved(r) };
     };
     const stopped = async (why: string, part?: { n: number; of: number; rest: ImportItem[] }) => {
       if (saved.length) await regenerateIndexMap(store).catch(() => undefined);
@@ -1114,7 +1196,7 @@ server.registerTool(
   "save_voice_profile",
   {
     title: "Save the voice profile",
-    description: "Persist the learned writing-style profile (markdown). Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+    description: "Persist the learned writing-style profile (markdown). The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: { markdown: z.string() },
   },
   guard(async ({ markdown }) => {
@@ -1131,7 +1213,7 @@ server.registerTool(
   {
     title: "Save the user's own writing samples",
     description:
-      "Store samples of the user's OWN writing (a letter, an email, a post they wrote themselves) in knowledge-base/_writing-samples.md. The cover-letter engine uses them as style few-shots: register and sentence shapes, never content. Paste the text verbatim; list what to imitate and which generic parts never to imitate. Appends by default; mode 'replace' rewrites the file. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Store samples of the user's OWN writing (a letter, an email, a post they wrote themselves) in knowledge-base/_writing-samples.md. The cover-letter engine uses them as style few-shots: register and sentence shapes, never content. Paste the text verbatim; list what to imitate and which generic parts never to imitate. Appends by default; mode 'replace' rewrites the file. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       samples: z
         .array(
@@ -1190,7 +1272,7 @@ server.registerTool(
   {
     title: "Save a STAR interview story",
     description:
-      "Insert or replace one behavioral-interview story in knowledge-base/star-stories.json (shown on the dashboard Stories page). Matched by story title within its theme; a new theme is created. Every fact must come from the knowledge base (name the source file); numbers should match the metrics register. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Insert or replace one behavioral-interview story in knowledge-base/star-stories.json (shown on the dashboard Stories page). Matched by story title within its theme; a new theme is created. Every fact must come from the knowledge base (name the source file); numbers should match the metrics register. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       theme: z.string().describe("Theme, e.g. 'Ownership', 'Conflict & Disagreement', 'Failure & Learning'"),
       story: starStorySchema,
@@ -1213,7 +1295,7 @@ server.registerTool(
   {
     title: "Save a metrics-register entry",
     description:
-      "Insert or replace one number in knowledge-base/metrics-register.md (shown on the dashboard Metrics page). Status: DEFENDED (both sides on record and defensible), SCOPE (a scale fact, not an outcome), PARTIAL (one side or a caveat missing), OPEN (not yet checked), RETIRED (never use). Only DEFENDED and SCOPE numbers may appear in generated documents. Matched by name within its section; a new section is created. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Insert or replace one number in knowledge-base/metrics-register.md (shown on the dashboard Metrics page). Status: DEFENDED (both sides on record and defensible), SCOPE (a scale fact, not an outcome), PARTIAL (one side or a caveat missing), OPEN (not yet checked), RETIRED (never use). Only DEFENDED and SCOPE numbers may appear in generated documents. Matched by name within its section; a new section is created. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: {
       section: z.string().describe("Section heading, usually the role, e.g. 'Acme Search (02-acme-search.md, 2021–2024)'"),
       name: z.string().describe("Short name of the number, e.g. 'Query latency down 30%'"),
@@ -1243,7 +1325,7 @@ server.registerTool(
   {
     title: "Save the candidate profile",
     description:
-      "Persist identity, targeting and résumé settings to profile.md frontmatter: name, contact_line, headline, languages, target_roles, target_seniority, role_shape_preference, domains, preferences (location, remote, relocation, work_authorization, pay_floor), deal_breakers, target_pages, resume_page2_anchor, standing_base_app, voice, referrals. Fields you pass replace the stored ones; fields you omit are kept; preferences, voice and referrals are merged key by key. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Persist identity, targeting and résumé settings to profile.md frontmatter: name, contact_line, headline, languages, target_roles, target_seniority, role_shape_preference, domains, preferences (location, remote, relocation, work_authorization, pay_floor), deal_breakers, target_pages, resume_page2_anchor, standing_base_app, voice, referrals. Fields you pass replace the stored ones; fields you omit are kept; preferences, voice and referrals are merged key by key. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: saveProfileShape,
   },
   guard(async (fields) => {
@@ -1394,7 +1476,7 @@ server.registerTool(
   {
     title: "Create or update a track",
     description:
-      `Create or update one track (a direction the user applies in). A track holds positioning only and never facts: dates, titles, employers and numbers always come from the knowledge base. Fields passed replace the stored ones; omitted fields are kept. The first track saved also writes the current profile as the 'main' track. At most ${MAX_ACTIVE_TRACKS} tracks can be active; pause or drop one first. Every evidence_map item must cite an experience id in the knowledge base. Show the user the track before saving, and get their approval for the headline and the bridge story. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.`,
+      `Create or update one track (a direction the user applies in). A track holds positioning only and never facts: dates, titles, employers and numbers always come from the knowledge base. Fields passed replace the stored ones; omitted fields are kept. The first track saved also writes the current profile as the 'main' track. At most ${MAX_ACTIVE_TRACKS} tracks can be active; pause or drop one first. Every evidence_map item must cite an experience id in the knowledge base. Show the user the track before saving, and get their approval for the headline and the bridge story. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.`,
     inputSchema: {
       id: z.string().optional().describe("Existing track id to update; omit to create one (the id is made from the name)"),
       name: z.string().describe("Plain name, e.g. 'Product management'"),
@@ -1672,7 +1754,7 @@ server.registerTool(
   {
     title: "Save application-form answers",
     description:
-      "Write autofill.json, the answers the browser extension fills into application forms: contact, links, address, work_authorization, common_answers, and EEO answers (served only when share_eeo is true; ask, never guess, and say they are optional). Merges key by key by default; mode 'replace' rewrites the file. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Write autofill.json, the answers the browser extension fills into application forms: contact, links, address, work_authorization, common_answers, and EEO answers (served only when share_eeo is true; ask, never guess, and say they are optional). Merges key by key by default; mode 'replace' rewrites the file. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: saveAutofillShape,
   },
   guard(async ({ mode, ...fields }) => {
@@ -1715,7 +1797,7 @@ server.registerTool(
   {
     title: "Save the sourcing search profile",
     description:
-      "Persist the user's sourcing preferences after they confirm changes in conversation. The update is MERGED into the stored profile: fields you pass replace the stored ones, fields you omit are kept (pass an empty array to clear a list). Set source to 'confirmed' once the user has engaged with the preferences. Never save invented preferences. Claude Code asks the user to approve the change first; if they decline, nothing is saved and you should not retry unless they ask.",
+      "Persist the user's sourcing preferences after they confirm changes in conversation. The update is MERGED into the stored profile: fields you pass replace the stored ones, fields you omit are kept (pass an empty array to clear a list). Set source to 'confirmed' once the user has engaged with the preferences. Never save invented preferences. The user approves the change first (Kairos's confirmation, or Claude's permission card through confirm_save); if they decline, nothing is saved and you should not retry unless they ask.",
     inputSchema: saveSearchProfileShape,
   },
   guard(async (fields) => {
@@ -2669,7 +2751,7 @@ async function main() {
   // stderr only — stdout is reserved for the MCP protocol.
   console.error(`[kairos-mcp] storage root: ${kairosHome()}`);
   const transport = new StdioServerTransport();
-  await createKairosServer().mcp.connect(transport);
+  await createKairosServer({ pendingSaves: true }).mcp.connect(transport);
   console.error("[kairos-mcp] ready");
 }
 

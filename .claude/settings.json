@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "ask": ["mcp__kairos__confirm_save"]
+  }
+}

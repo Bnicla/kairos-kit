@@ -21,6 +21,9 @@ jobs:
         env:
           KIT_SCAN_PATTERNS: ${{ secrets.KIT_SCAN_PATTERNS }}
         run: node scripts/privacy-scan.mjs
+      # The instructions for Codex, Antigravity and Gemini CLI match the Claude Code files they are built from.
+      - name: Agent files up to date
+        run: node scripts/agent-files.mjs --check
       - run: npm ci
       - name: Dependency audit (advisories of high or critical severity)
         run: npm audit --omit=dev --audit-level=high

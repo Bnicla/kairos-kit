@@ -33,6 +33,9 @@ describe.skipIf(!INSTALL)("install.mjs (the Windows installer)", () => {
     kit = mkdtempSync(join(tmpdir(), "kit-win-"));
     fakeHome = mkdtempSync(join(tmpdir(), "home-win-"));
     cpSync(INSTALL!, join(kit, "install.mjs"));
+    // The installer connects the kit to the coding CLI through this helper (Claude Code, Codex, Antigravity, Gemini CLI).
+    mkdirSync(join(kit, "scripts"), { recursive: true });
+    cpSync(kitFile("scripts", "hosts-setup.mjs")!, join(kit, "scripts", "hosts-setup.mjs"));
   });
   afterEach(() => {
     rmSync(kit, { recursive: true, force: true });

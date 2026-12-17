@@ -32,8 +32,8 @@ describe("the environment of a helper program", () => {
 
   it("every program the local library and the tool server start gets that environment", () => {
     const dirs = [join("apps", "local", "lib"), join("apps", "local", "mcp")];
-    // The two files that start Claude Code or the tool server itself on the user's own machine pass their own environment on purpose.
-    const own = new Set(["claude-cli.ts", "dev-proxy.ts"]);
+    // The two files that start the model CLI (Claude Code, Codex, Antigravity, Gemini CLI) or the tool server itself on the user's own machine pass their own environment on purpose.
+    const own = new Set(["model-cli.ts", "dev-proxy.ts"]);
     const without: string[] = [];
     let calls = 0;
     for (const dir of dirs) {

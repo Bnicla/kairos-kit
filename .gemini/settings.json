@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "kairos": {
+      "command": "node",
+      "args": ["--import", "tsx", "apps/local/mcp/server.ts"],
+      "env": { "KAIROS_HOST": "gemini-cli" },
+      "timeout": 600000
+    }
+  }
+}

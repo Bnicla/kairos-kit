@@ -1,5 +1,11 @@
 # Getting started with Kairos Kit
 
+This guide is written for Claude Code. To use Codex, Antigravity or Gemini CLI
+instead, install that CLI and sign in, run the installer with `--host codex`,
+`--host antigravity` or `--host gemini-cli`, and read the README's section
+"Other coding CLIs": the steps are the same, and its table gives the name of
+each command in each CLI.
+
 ## 0. Before you start
 
 On a Mac:

@@ -65,11 +65,15 @@ export async function sourceJobsAction(_prev: SourceJobsResult): Promise<SourceJ
   const { promisify } = await import("node:util");
   const { join } = await import("node:path");
   const { readFileSync } = await import("node:fs");
-  const { claudeProgram, startCommand } = await import("@/lib/programs");
+  const { startCommand } = await import("@/lib/programs");
+  const { modelCli, modelProgram } = await import("@/lib/model-cli");
   const repoRoot = join(process.cwd(), "..", "..");
+  // The triage runs through the CLI the Kit was installed for (lib/model-cli.ts); its program is passed on as found here.
+  const cli = modelCli();
   const env = {
     ...process.env,
-    CLAUDE_CLI_PATH: claudeProgram(),
+    KAIROS_MODEL_CLI: cli,
+    ...(cli === "claude-code" ? { CLAUDE_CLI_PATH: modelProgram(cli) } : { KAIROS_MODEL_CLI_PATH: modelProgram(cli) }),
   };
   // The sourcing script lives in this app in the kit and in the Cloud app in
   // the full repo: run it from whichever workspace declares it.

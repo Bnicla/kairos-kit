@@ -7,6 +7,8 @@
 //   node install.mjs --use-existing      accept a data folder that already holds a
 //                                        knowledge base this kit did not create
 //   node install.mjs --demo              start the data folder from the demo knowledge base
+//   node install.mjs --host codex        the coding CLI you use: claude-code (default when found),
+//                                        codex, antigravity or gemini-cli (scripts/hosts-setup.mjs)
 //   node install.mjs --dashboard         start the dashboard each time you sign in
 //   node install.mjs --daily 08:15       run the daily job search at that time
 //   node install.mjs --schedule-only --daily 08:00
@@ -38,6 +40,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { HOST_COMMANDS, HOST_IDS, HOST_NAMES, detectHosts, nextSteps, parseHost, setupHost } from "./scripts/hosts-setup.mjs";
 
 const KIT = dirname(fileURLToPath(import.meta.url));
 const WINDOWS = process.platform === "win32";
@@ -71,6 +74,10 @@ function parseArgs(argv) {
     if (a === "--yes" || a === "-y") o.yes = true;
     else if (a === "--home") o.home = value();
     else if (a === "--demo") o.demo = true;
+    else if (a === "--host") {
+      o.host = parseHost(value());
+      if (!o.host) throw new Stop(`--host takes one of: ${HOST_IDS.join(", ")}`, 2);
+    }
     else if (a === "--use-existing") o.useExisting = true;
     else if (a === "--dashboard") (o.dashboard = true), (o.askedDashboard = true);
     else if (a === "--no-dashboard") (o.dashboard = false), (o.askedDashboard = true);
@@ -313,9 +320,18 @@ async function main() {
     if (!((major === 22 && minor >= 17) || major >= 24)) fail(`Node ${process.version} found; Kairos Kit needs Node 22.17 or newer, or Node 24 or newer (https://nodejs.org).`);
     ok(`Node ${process.version}`);
 
-    const claude = [join(homedir(), ".local", "bin", WINDOWS ? "claude.exe" : "claude")].find(isFile) ?? onPath("claude");
-    if (claude) ok(`Claude Code CLI: ${claude}`);
-    else warn("Claude Code CLI not found. Install it (https://claude.com/claude-code) and sign in with a Claude Pro or Max plan; Kairos runs inside it.");
+    // The coding CLI Kairos runs inside: Claude Code, Codex, Antigravity or Gemini CLI (scripts/hosts-setup.mjs).
+    const found = detectHosts();
+    if (!o.host && found.length > 1 && !o.yes && process.stdin.isTTY) {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      console.log(`Coding CLIs found: ${found.map((h, i) => `${i + 1}. ${HOST_NAMES[h]}`).join("   ")}`);
+      const pick = (await rl.question(`Which one will you use Kairos in? [1-${found.length}, default 1] `)).trim();
+      rl.close();
+      o.host = found[Math.max(0, Math.min(found.length - 1, (Number(pick) || 1) - 1))];
+    }
+    o.host = o.host ?? found[0] ?? "claude-code";
+    if (found.includes(o.host)) ok(`${HOST_NAMES[o.host]} found: Kairos runs inside it`);
+    else warn(`${HOST_NAMES[o.host]} not found (command: ${HOST_COMMANDS[o.host]}). Install it and sign in before you start Kairos: Claude Code with a Claude plan, Codex with a ChatGPT plan, Antigravity or Gemini CLI with a Google account.`);
 
     if (!onPath("git")) warn("git not found. /update needs it (https://git-scm.com/download/win), and Claude Code on Windows uses the Git Bash that comes with it.");
 
@@ -371,6 +387,7 @@ async function main() {
       ["{", '  "mcpServers": {', '    "kairos": {', '      "command": "node",', '      "args": ["--import", "tsx", "apps/local/mcp/server.ts"]', "    }", "  }", "}", ""].join("\n"),
     );
     ok(".mcp.json written (MCP server 'kairos')");
+    for (const line of setupHost(o.host, { kit: KIT })) ok(line);
 
     // --- 5. In the background ---
     if (WINDOWS && !o.yes && process.stdin.isTTY) {
@@ -400,9 +417,7 @@ async function main() {
   console.log();
   ok("Done.");
   console.log("Next:");
-  console.log(`  1. cd "${KIT}"   then   claude`);
-  console.log("  2. Approve the 'kairos' MCP server when Claude Code asks.");
-  console.log("  3. Type /setup. It asks for your documents or interviews you.");
+  nextSteps(o.host ?? "claude-code", KIT).forEach((line, i) => console.log(`  ${i + 1}. ${line}`));
   if (!dashboard) console.log("  Dashboard any time: npm run dev  (http://localhost:3000)");
   console.log("  Guide: docs/getting-started.md");
 }

@@ -15,11 +15,8 @@
  *     older or missing; the daily routines call this every day)
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, dirname, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import matter from "@kairos/engine/front-matter";
 import { boardFromUrl, FILTER_GATES, runSourcingSweep, type FilterGate } from "@kairos/engine/sourcing/sweep";
 import {
@@ -33,9 +30,8 @@ import type { RegistryEntry } from "@kairos/engine/sourcing/types";
 import { resolveRegistry } from "@kairos/engine/sourcing/registry-loader";
 import { postingKey } from "@kairos/engine/sourcing/url-key";
 import { kairosHome } from "../../local/store/local-fs";
-import { startCommand } from "../../local/lib/programs";
+import { MODEL_CLI_NAME, modelCli, runModel } from "../../local/lib/model-cli";
 
-const execFileAsync = promisify(execFile);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REGISTRY = join(HERE, "../../../packages/engine/sourcing/registry.json");
@@ -162,39 +158,19 @@ const result = await runSourcingSweep({
   // Called once per triage batch (sequentially): the first batch, then any
   // follow-up batches of priority shapes the first could not hold.
   triage: async (prompt) => {
-    const claude = process.env.CLAUDE_CLI_PATH || "claude";
-    console.log(`\n▸ Triage via ${claude === "claude" ? "claude CLI" : claude}`);
-    // Self-sufficient auth: interactive keychain sessions expire, and only the
-    // launchd path exported the headless token — so MANUAL runs shipped the
-    // unranked fallback whenever the session was stale (observed 2026-09-09).
-    // Read the token file here so every entry point authenticates the same way.
-    if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-      const tokenPath = join(homedir(), ".config", "kairos", "claude-oauth-token");
-      if (existsSync(tokenPath)) {
-        process.env.CLAUDE_CODE_OAUTH_TOKEN = readFileSync(tokenPath, "utf8").trim();
-        console.log("  (headless token loaded from ~/.config/kairos/claude-oauth-token)");
-      }
-    }
-    // Feed the prompt over STDIN, not argv: a large argv echoes the whole
-    // prompt back inside error messages (burying the real stderr) and courts
-    // arg-length limits as the candidate list grows. Retry once on failure —
-    // a 20-minute sweep should not ship the unranked fallback because of one
-    // transient CLI error (observed 2026-09-08).
-    const run = async () => {
-      // Triage only writes text, and its prompt is posting text: no tools, no MCP servers, no saved session.
-      // On Windows `claude` is claude.exe, or claude.cmd from an npm install, which starts through cmd.exe (programs.ts).
-      const start = startCommand(claude, ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]);
-      const child = execFileAsync(start.file, start.args, { ...start.options, timeout: 8 * 60_000, maxBuffer: 10 * 1024 * 1024 });
-      child.child.stdin?.write(prompt);
-      child.child.stdin?.end();
-      const { stdout } = await child;
-      return stdout;
-    };
+    // The CLI the Kit was installed for (claude -p by default; codex exec, agy -p or gemini -p), with no tools:
+    // its prompt is posting text (lib/model-cli.ts). The prompt goes in on STDIN, not argv: a large argv echoes the
+    // whole prompt back inside error messages and courts arg-length limits as the candidate list grows. The
+    // Claude Code token file is read inside runModel, so every entry point authenticates the same way (a stale
+    // session shipped the unranked fallback, observed 2026-09-09). Retry once on failure: a 20-minute sweep should
+    // not ship the unranked fallback because of one transient CLI error (observed 2026-09-08).
+    const cli = modelCli();
+    console.log(`\n▸ Triage via ${MODEL_CLI_NAME[cli]}`);
+    const run = () => runModel(prompt, 8 * 60_000, cli);
     try {
       return await run();
     } catch (e) {
-      const err = e as { stderr?: string; code?: number; message?: string };
-      console.log(`\n  triage attempt 1 failed (exit ${err.code ?? "?"}): ${(err.stderr || err.message || "").slice(0, 300)} — retrying once`);
+      console.log(`\n  triage attempt 1 failed: ${((e as Error).message || "").slice(0, 300)} — retrying once`);
       return await run();
     }
   },

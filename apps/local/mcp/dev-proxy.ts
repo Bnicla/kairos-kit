@@ -33,6 +33,8 @@ const DEBOUNCE_MS = 500;
 const HANDSHAKE_TIMEOUT_MS = 20_000;
 
 const log = (msg: string) => console.error(`[kairos-mcp-dev] ${msg}`);
+/** This proxy lives as long as the Claude Code session that started it. */
+const PROXY_STARTED = Date.now();
 
 // --- state -------------------------------------------------------------------
 
@@ -57,7 +59,8 @@ function startChild(): void {
   child = spawn("npx", ["tsx", SERVER], {
     cwd: ROOT,
     stdio: ["pipe", "pipe", "inherit"],
-    env: process.env,
+    // When the session started: the server compares it with the time its permission settings changed (lib/pending-confirm.ts).
+    env: { ...process.env, KAIROS_SESSION_STARTED: String(PROXY_STARTED) },
   });
   log(`server started (pid ${child.pid}, gen ${gen})`);
 

@@ -13,6 +13,8 @@ export KAIROS_HOME="${KAIROS_HOME:-$HOME/Kairos}"
 export PATH="${KAIROS_NODE_DIR:+$KAIROS_NODE_DIR:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin"
 CLAUDE_BIN="$(command -v claude 2>/dev/null || echo "$HOME/.local/bin/claude")"
 export CLAUDE_CLI_PATH="${CLAUDE_CLI_PATH:-$CLAUDE_BIN}"
+# With Codex, Antigravity or Gemini CLI the triage goes through the CLI recorded in .kairos-host
+# (apps/local/lib/model-cli.ts), found on the PATH above; set KAIROS_MODEL_CLI_PATH when it is elsewhere.
 # launchd has no keychain session. A long-lived token (claude setup-token)
 # saved here lets the triage step call Claude; without it the sweep still runs
 # but ships an unranked list.

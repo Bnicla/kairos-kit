@@ -13,7 +13,19 @@
  * role file does not bury the one line that changed.
  */
 
-export type ElicitResult = { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
+export type ElicitResult = {
+  action: "accept" | "decline" | "cancel";
+  content?: Record<string, unknown>;
+  /** Why the answer is not the user's own (set by this server, never by a client): said in the refusal. */
+  note?: string;
+};
+
+/** Why nothing of a change was saved, from an answer that is not "accept": a decline, a box closed unanswered, a client that answered alone. */
+export function notApproved(r: ElicitResult): string {
+  if (r.note) return r.note;
+  if (r.action === "cancel") return "the confirmation was closed without an answer (it may have closed by itself after waiting)";
+  return "the user declined it";
+}
 
 /** One choice the user makes in the confirmation, beside approving or declining it. */
 export interface ChoiceField {
@@ -245,7 +257,7 @@ export async function askToSave(
   decline = "Decline if you did not say it or it is wrong.",
 ): Promise<string | null> {
   if (!c.supportsElicitation()) {
-    return "Nothing was saved. Kairos asks you to approve every change to your knowledge base in a confirmation from Claude Code, and this Claude Code did not offer one. Update Claude Code (claude update) and try again.";
+    return "Nothing was saved. Kairos asks you to approve every change to your knowledge base in a confirmation from Claude Code or a dialog of your computer, and neither is available here. Update Claude Code (claude update) and try again.";
   }
   const lines = (Array.isArray(preview) ? preview : preview.split("\n")).map((l) => l.trimEnd());
   if (!c.box && !fits(lines)) {
@@ -268,5 +280,7 @@ export async function askToSave(
     return `Nothing was saved: the confirmation could not be shown (${e instanceof Error ? e.message : String(e)}).`;
   }
   if (r.action === "accept") return null;
-  return "Nothing was saved: the user did not approve this change. Do not try to save it again unless they ask.";
+  if (r.note) return `Nothing was saved: ${r.note}. Tell the user so in one line; do not say they declined.`;
+  if (r.action === "cancel") return "Nothing was saved: the confirmation was closed without an answer (it may have closed by itself after waiting). Ask the user whether they want it saved; call again only if they say yes.";
+  return "Nothing was saved: the user declined this change. Do not try to save it again unless they ask.";
 }

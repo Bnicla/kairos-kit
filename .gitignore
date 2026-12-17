@@ -27,3 +27,6 @@ scratch/
 
 # Where the installer recorded your data folder (a path on this computer only).
 .kairos-home
+
+# The coding CLI this kit was installed for (written by the installer).
+.kairos-host
