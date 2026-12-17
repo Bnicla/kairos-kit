@@ -7,7 +7,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { askToSave, type Confirmer, type ElicitResult } from "../apps/local/lib/record-confirm";
 import { withFallback, type ClientState } from "../apps/local/lib/answers-alone";
-import { CONFIRM_RULE, PendingSaves, askRuleFor } from "../apps/local/lib/pending-confirm";
+import { CONFIRM_RULE, PendingSaves, askRuleFor as askRuleForRaw } from "../apps/local/lib/pending-confirm";
+// The fake files below are named with "/"; on Windows the code joins paths with a backslash. Both sides are compared with "/".
+const slashed = (s: string) => s.replace(/\\/g, "/");
+const slash = <R extends { ok: true; file: string } | { ok: false; why: string }>(r: R): R => (r.ok ? { ...r, file: slashed(r.file) } : { ...r, why: slashed(r.why) });
+const askRuleFor = (...a: Parameters<typeof askRuleForRaw>) => slash(askRuleForRaw(...a));
 
 /** A client confirmation that answers `action` after `ms` on a fake clock. */
 function client(action: ElicitResult["action"], ms: number, clock: { t: number }, seen: string[] = []): Confirmer {
@@ -97,7 +101,7 @@ describe("pending saves", () => {
 });
 
 describe("the ask rule that puts confirm_save in Claude's permission card", () => {
-  const files = (map: Record<string, string>) => (f: string) => map[f] ?? null;
+  const files = (map: Record<string, string>) => (f: string) => map[slashed(f)] ?? null;
   it("found in the project settings, or as a rule for every Kairos tool", () => {
     expect(askRuleFor("/p", "/h", files({ "/p/.claude/settings.json": JSON.stringify({ permissions: { ask: [CONFIRM_RULE] } }) }), null)).toEqual({ ok: true, file: "/p/.claude/settings.json" });
     expect(askRuleFor("/p", "/h", files({ "/h/.claude/settings.json": JSON.stringify({ permissions: { ask: ["mcp__kairos"] } }) }), null).ok).toBe(true);

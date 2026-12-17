@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { HOSTS, chiefOfStaffLine, hostFromClientName, resolveHost } from "../packages/engine/hosts";
-import { CONFIRM_RULE, PendingSaves, approvalRuleFor, parseToml } from "../apps/local/lib/pending-confirm";
+import { CONFIRM_RULE, PendingSaves, approvalRuleFor as approvalRuleForRaw, parseToml } from "../apps/local/lib/pending-confirm";
+// The fake files below are named with "/"; on Windows the code joins paths with a backslash. Both sides are compared with "/".
+const slashed = (s: string) => s.replace(/\\/g, "/");
+const slash = <R extends { ok: true; file: string } | { ok: false; why: string }>(r: R): R => (r.ok ? { ...r, file: slashed(r.file) } : { ...r, why: slashed(r.why) });
+const approvalRuleFor = (...a: Parameters<typeof approvalRuleForRaw>) => slash(approvalRuleForRaw(...a));
 import { CODEX_TOOL_FEATURES, modelArgs, modelCli } from "../apps/local/lib/model-cli";
 
 /** The apps Kairos runs in: Claude Code, Codex, Antigravity, Gemini CLI, and the connector's Claude, ChatGPT and Gemini app. */
@@ -30,9 +34,9 @@ describe("which app Kairos runs in", () => {
 });
 
 describe("the setting that makes each CLI ask before confirm_save", () => {
-  const files = (map: Record<string, string>) => (f: string) => map[f] ?? null;
+  const files = (map: Record<string, string>) => (f: string) => map[slashed(f)] ?? null;
   const none = () => null;
-  const list = (map: Record<string, string[]>) => (d: string) => map[d] ?? [];
+  const list = (map: Record<string, string[]>) => (d: string) => map[slashed(d)] ?? [];
 
   it("Claude Code: the ask rule, as before", () => {
     const read = files({ "/p/.claude/settings.json": JSON.stringify({ permissions: { ask: [CONFIRM_RULE] } }) });
