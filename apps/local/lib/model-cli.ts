@@ -15,11 +15,16 @@
  *                run from an empty folder. Checked 2026-12-16 with codex-cli 0.163.0: asked to list a
  *                folder and read a file in it, the model's tool call was refused and it answered
  *                without the file;
- *   antigravity, gemini-cli
- *                no MCP server and no extension allowed, default approval mode (in a run with no
+ *   antigravity  deny rules for its file, shell, file-writing, MCP, browser and web tools (--settings, kept
+ *                for this run only), terminal sandbox, no slash commands or skills, run from an empty
+ *                folder. Checked 2026-12-17 with agy 1.5.32: by default a run read a file outside its
+ *                folder and ran a shell command; with these rules it answered without either. The
+ *                prompt goes in as one stream-json message (agy -p ignores plain standard input) and
+ *                the answer is the "result" event's response. Plan mode is not used: there a tool the
+ *                run cannot prompt for ends the run with no answer at all;
+ *   gemini-cli   no MCP server and no extension allowed, default approval mode (in a run with no
  *                terminal, a tool that needs approval is refused), run from an empty folder, so the
- *                file tools see nothing. No flag turns every tool off; not run here (neither CLI is
- *                installed on the machine this was written on).
+ *                file tools see nothing. No flag turns every tool off.
  * The prompt goes in on standard input, never on the command line.
  */
 import { spawn } from "node:child_process";
@@ -95,6 +100,15 @@ export function modelArgs(cli: ModelCliId, outFile?: string): string[] {
         "-",
       ];
     case "antigravity":
+      return [
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--sandbox",
+        "--disable-slash-commands",
+        "--settings", JSON.stringify({ permissions: { deny: AGY_DENY } }),
+        // -p with an empty prompt of its own: the prompt is the stream-json message on standard input.
+        "-p=",
+      ];
     case "gemini-cli":
       return [
         "--output-format", "text",
@@ -121,6 +135,31 @@ export function modelEnv(cli: ModelCliId, env: NodeJS.ProcessEnv = process.env):
     }
   }
   return out;
+}
+
+/**
+ * Antigravity's deny rules for a model call: its file reads, shell commands, file writes, MCP tools, browser and web
+ * tools. A deny rule refuses the tool and the model answers on; the run's own prompt-less refusal would end it empty.
+ */
+export const AGY_DENY = ["read_file(*)", "command(*)", "write_file(*)", "mcp(*)", "browser(*)", "read_url(*)", "search_web(*)"];
+
+/** The one stream-json message agy -p reads on standard input. */
+export const agyMessage = (prompt: string) => JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
+
+/** The answer in agy's stream-json output: the "result" event's response. Throws when the run did not succeed. */
+export function agyAnswer(stdout: string): string {
+  for (const line of stdout.split("\n").reverse()) {
+    let e: { event?: string; result?: { status?: string; response?: string; error?: string } };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (e.event !== "result") continue;
+    if (e.result?.status === "SUCCESS" && e.result.response) return e.result.response;
+    throw new Error(`agy -p returned no answer (${e.result?.status ?? "no status"}${e.result?.error ? `: ${e.result.error}` : ""})`);
+  }
+  throw new Error("agy -p printed no result");
 }
 
 /** The app's name in messages. */
@@ -159,7 +198,7 @@ export async function runModel(prompt: string, timeoutMs = 10 * 60_000, cli: Mod
         if (code === 0) resolve(Buffer.concat(out).toString("utf8"));
         else reject(new Error(`${name} exited with ${code}: ${Buffer.concat(err).toString("utf8").slice(0, 500)}`));
       });
-      child.stdin.end(prompt);
+      child.stdin.end(cli === "antigravity" ? agyMessage(prompt) : prompt);
     });
     // Codex prints its progress on standard output; the answer alone is in the -o file.
     if (outFile) {
@@ -169,6 +208,7 @@ export async function runModel(prompt: string, timeoutMs = 10 * 60_000, cli: Mod
         return stdout;
       }
     }
+    if (cli === "antigravity") return agyAnswer(stdout);
     return stdout;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });

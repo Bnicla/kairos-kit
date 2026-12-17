@@ -143,11 +143,19 @@ export function nextSteps(host, kit) {
   return [`cd "${kit}"   then   ${start}`, `Approve the 'kairos' MCP server when ${HOST_NAMES[host]} asks.`, `Type ${setup}. It asks for your documents or interviews you.`];
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a program (not imported; under `node -e`, argv[1] is the first argument, which may be this file's path).
+const evaluated = process.execArgv.some((a) => /^(-e|--eval|-p|--print)$/.test(a));
+if (!evaluated && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const kit = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const argv = process.argv.slice(2);
+  const after = (flag) => argv[argv.indexOf(flag) + 1] ?? "";
   if (argv.includes("--detect")) {
     console.log(detectHosts().join("\n"));
+  } else if (argv.includes("--parse")) {
+    // The host id a name stands for, or nothing (install.sh checks --host with it).
+    process.stdout.write(parseHost(after("--parse")) ?? "");
+  } else if (argv.includes("--next-steps")) {
+    nextSteps(parseHost(after("--next-steps")) ?? "claude-code", kit).forEach((l, i) => console.log(`  ${i + 1}. ${l}`));
   } else {
     const i = argv.indexOf("--host");
     const host = parseHost(i >= 0 ? argv[i + 1] : "");

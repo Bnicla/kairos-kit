@@ -81,6 +81,14 @@ export function splitFrontMatter(text) {
 const yamlString = (s) => JSON.stringify(String(s));
 const tomlBasic = (s) => JSON.stringify(String(s));
 
+/**
+ * Antigravity: in an interactive session (agy 1.5.32, 2026-12-17) the main agent's own tool list does not always hold
+ * the kairos MCP tools, and the model then said they were missing and stopped (2 runs of 4). When it reached them, it
+ * was through call_mcp_tool or a subagent with MCP tools enabled. The note says so where every session reads it.
+ */
+const ANTIGRAVITY_MCP_NOTE =
+  "In Antigravity: the kairos tools are MCP tools of the server `kairos`. If they are not in your own tool list, call them with `call_mcp_tool` (ServerName `kairos`), or through a subagent with MCP tools enabled. Never conclude that Kairos is not connected before trying that, and never read or write the user's data files instead.";
+
 /** The note at the top of the main skill: how commands are called in each CLI. */
 function commandsNote(names) {
   return [
@@ -92,6 +100,8 @@ function commandsNote(names) {
     `${CLAUDE_ONLY_COMMANDS.map((c) => "`/" + c + "`").join(", ")} works in Claude Code only (it fills forms through Claude in Chrome); here, say so and stop.`,
     "",
     "When a save to the knowledge base answers NOT SAVED YET, call confirm_save as it says: this app asks the user before that call runs. Never call it for a change the user has not seen.",
+    "",
+    ANTIGRAVITY_MCP_NOTE,
     "",
     `Commands available here: ${names.map((n) => "`/" + n + "`").join(", ")}.`,
     "",
@@ -135,7 +145,7 @@ export function buildAgentFiles(root) {
   const notesPath = join(root, "CLAUDE.md");
   if (existsSync(notesPath)) {
     const notes = rewrite(readFileSync(notesPath, "utf8"));
-    files.set("AGENTS.md", `<!-- ${BUILT_NOTE} -->\n\n${notes}`);
+    files.set("AGENTS.md", `<!-- ${BUILT_NOTE} -->\n\n${notes}\n${ANTIGRAVITY_MCP_NOTE}\n`);
     files.set("GEMINI.md", `<!-- ${BUILT_NOTE} -->\n\n${notes.replace("`.agents/skills/kairos/SKILL.md`", "`.agents/skills/kairos/SKILL.md` (Gemini CLI also lists it under `/skills`)")}`);
   }
   return files;

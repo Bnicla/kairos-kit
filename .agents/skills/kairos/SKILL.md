@@ -22,6 +22,8 @@ The commands below are written `/name`. In Codex each one is a skill: `$kairos-s
 
 When a save to the knowledge base answers NOT SAVED YET, call confirm_save as it says: this app asks the user before that call runs. Never call it for a change the user has not seen.
 
+In Antigravity: the kairos tools are MCP tools of the server `kairos`. If they are not in your own tool list, call them with `call_mcp_tool` (ServerName `kairos`), or through a subagent with MCP tools enabled. Never conclude that Kairos is not connected before trying that, and never read or write the user's data files instead.
+
 Commands available here: `/debrief`, `/find`, `/letter`, `/message`, `/prep`, `/score`, `/setup`, `/status`, `/tailor`, `/update`.
 
 ## Commands

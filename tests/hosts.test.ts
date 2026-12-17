@@ -5,7 +5,7 @@ import { CONFIRM_RULE, PendingSaves, approvalRuleFor as approvalRuleForRaw, pars
 const slashed = (s: string) => s.replace(/\\/g, "/");
 const slash = <R extends { ok: true; file: string } | { ok: false; why: string }>(r: R): R => (r.ok ? { ...r, file: slashed(r.file) } : { ...r, why: slashed(r.why) });
 const approvalRuleFor = (...a: Parameters<typeof approvalRuleForRaw>) => slash(approvalRuleForRaw(...a));
-import { CODEX_TOOL_FEATURES, modelArgs, modelCli } from "../apps/local/lib/model-cli";
+import { CODEX_TOOL_FEATURES, agyAnswer, agyMessage, modelArgs, modelCli } from "../apps/local/lib/model-cli";
 
 /** The apps Kairos runs in: Claude Code, Codex, Antigravity, Gemini CLI, and the connector's Claude, ChatGPT and Gemini app. */
 describe("which app Kairos runs in", () => {
@@ -77,6 +77,11 @@ describe("the setting that makes each CLI ask before confirm_save", () => {
     expect(approvalRuleFor("antigravity", "/p", "/h", files({}), null, none).ok).toBe(true);
     const allowed = files({ "/p/.agents/mcp_config.json": '{"allow": ["mcp(kairos/confirm_save)"]}' });
     expect(approvalRuleFor("antigravity", "/p", "/h", allowed, null, none).ok).toBe(false);
+    // The CLI's own permission rules: an allow for every MCP tool, or for kairos, lets confirm_save run unasked; a deny does not.
+    const settings = (allow: string[], deny: string[] = []) => files({ "/h/.gemini/antigravity-cli/settings.json": JSON.stringify({ permissions: { allow, deny } }) });
+    expect(approvalRuleFor("antigravity", "/p", "/h", settings(["mcp(*)"]), null, none)).toEqual({ ok: false, why: expect.stringContaining("antigravity-cli/settings.json") });
+    expect(approvalRuleFor("antigravity", "/p", "/h", settings(["mcp(kairos/*)"]), null, none).ok).toBe(false);
+    expect(approvalRuleFor("antigravity", "/p", "/h", settings(["mcp(kairos/list_experiences)"], ["mcp(kairos/confirm_save)"]), null, none).ok).toBe(true);
   });
 
   it("reads the little TOML it needs", () => {
@@ -112,10 +117,23 @@ describe("headless model calls", () => {
     for (const f of CODEX_TOOL_FEATURES) expect(codex.join(" ")).toContain(`--disable ${f}`);
     expect(codex).toContain("--ignore-user-config");
     expect(codex.at(-1)).toBe("-");
-    for (const cli of ["antigravity", "gemini-cli"] as const) {
-      const a = modelArgs(cli);
-      expect(a.join(" ")).toContain("--allowed-mcp-server-names none");
-      expect(a).not.toContain("yolo");
-    }
+    const gemini = modelArgs("gemini-cli");
+    expect(gemini.join(" ")).toContain("--allowed-mcp-server-names none");
+    expect(gemini).not.toContain("yolo");
+    // Antigravity has none of Gemini CLI's flags (agy 1.5.32 refused them): deny rules for this run, the prompt as stream-json.
+    const agy = modelArgs("antigravity");
+    expect(agy).not.toContain("--allowed-mcp-server-names");
+    expect(agy).not.toContain("--dangerously-skip-permissions");
+    expect(agy.at(-1)).toBe("-p=");
+    expect(JSON.parse(agy[agy.indexOf("--settings") + 1]).permissions.deny).toEqual(expect.arrayContaining(["read_file(*)", "command(*)", "mcp(*)"]));
+    expect(JSON.parse(agyMessage("hi"))).toEqual({ event: "user", message: { content: "hi" } });
+  });
+
+  it("Antigravity's answer is the result event's response; a run that ended without one is an error", () => {
+    const ok = ['{"event":"init"}', '{"event":"result","result":{"status":"SUCCESS","response":"PONG\\n"}}'].join("\n");
+    expect(agyAnswer(ok)).toBe("PONG\n");
+    expect(() => agyAnswer('{"event":"result","result":{"status":"SUCCESS","response":""}}')).toThrow(/no answer/);
+    expect(() => agyAnswer('{"event":"result","result":{"status":"ERROR","error":"boom"}}')).toThrow(/ERROR: boom/);
+    expect(() => agyAnswer("not json")).toThrow(/no result/);
   });
 });

@@ -120,7 +120,7 @@ NODE_DIR="$(dirname "$(command -v node)")"
 FOUND=("${(@f)$(node "$KIT/scripts/hosts-setup.mjs" --detect)}")
 FOUND=(${FOUND:#})
 if [ -n "$HOST" ]; then
-  HOST="$(node -e 'import(process.argv[1]).then(m=>process.stdout.write(m.parseHost(process.argv[2])??""))' "$KIT/scripts/hosts-setup.mjs" "$HOST")"
+  HOST="$(node "$KIT/scripts/hosts-setup.mjs" --parse "$HOST")"
   [ -n "$HOST" ] || fail "--host takes one of: claude-code, codex, antigravity, gemini-cli"
 elif [ ${#FOUND} -gt 1 ] && [ "$YES" = 0 ] && [ -t 0 ]; then
   echo "Coding CLIs found: ${FOUND[*]}"
@@ -272,6 +272,6 @@ fi
 echo
 ok "Done."
 echo "Next:"
-node -e 'import(process.argv[1]).then(m=>m.nextSteps(process.argv[2],process.argv[3]).forEach((l,i)=>console.log(`  ${i+1}. ${l}`)))' "$KIT/scripts/hosts-setup.mjs" "${HOST:-claude-code}" "$KIT"
+node "$KIT/scripts/hosts-setup.mjs" --next-steps "${HOST:-claude-code}"
 [ "$DASHBOARD" = 1 ] || echo "  Dashboard any time: npm run dev  (http://localhost:3000)"
 echo "  Guide: docs/getting-started.md"

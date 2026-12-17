@@ -33,3 +33,5 @@ Commands:
 - The installer is `./install.sh` on a Mac and `node install.mjs` on Windows,
   with the same options. On Windows the shell has no zsh and no `launchctl`: never run `./install.sh` there. Commands written with
   `node`, `npm`, `npx` and `git` are the same on both.
+
+In Antigravity: the kairos tools are MCP tools of the server `kairos`. If they are not in your own tool list, call them with `call_mcp_tool` (ServerName `kairos`), or through a subagent with MCP tools enabled. Never conclude that Kairos is not connected before trying that, and never read or write the user's data files instead.

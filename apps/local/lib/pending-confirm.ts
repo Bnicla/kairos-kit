@@ -268,10 +268,20 @@ export function approvalRuleFor(
   if (hostId === "antigravity") {
     const files = [path.join(home, ".gemini", "config", "mcp_config.json"), path.join(projectDir, ".agents", "mcp_config.json")];
     const allows = new RegExp(`mcp\\(\\s*kairos\\s*(?:/\\s*(?:${CONFIRM_TOOL}|\\*)\\s*)?\\)`);
+    const refused = (file: string): RuleCheck => ({ ok: false, why: `Nothing was saved: ${file} lets Antigravity run ${CONFIRM_TOOL} without asking you. Remove that allow rule, start a new session, and save again.` });
     for (const file of files) {
       const raw = read(file);
-      if (raw !== null && allows.test(raw)) {
-        return { ok: false, why: `Nothing was saved: ${file} lets Antigravity run ${CONFIRM_TOOL} without asking you. Remove that allow rule, start a new session, and save again.` };
+      if (raw !== null && allows.test(raw)) return refused(file);
+    }
+    // The CLI's own settings hold its permission rules (permissions.allow, checked with agy 1.5.32); mcp(*) allows every MCP tool.
+    const settings = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+    const raw = read(settings);
+    if (raw !== null) {
+      try {
+        const allow = (JSON.parse(raw) as { permissions?: { allow?: unknown } }).permissions?.allow;
+        if (Array.isArray(allow) && allow.some((r) => typeof r === "string" && (allows.test(r) || /^\s*mcp\(\s*\*\s*\)\s*$/.test(r)))) return refused(settings);
+      } catch {
+        /* unreadable: no rule */
       }
     }
     // Antigravity asks before an MCP tool unless a rule allows it (antigravity.google/docs/mcp).

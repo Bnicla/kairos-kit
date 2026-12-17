@@ -191,9 +191,11 @@ The workflows are the same. Three differences:
   `scripts/agent-files.mjs`. Edit `.claude/` and `CLAUDE.md`, then run
   `node scripts/agent-files.mjs`.
 
-Claude Code is the CLI the kit is tested with most. Codex has been run with it;
-Antigravity and Gemini CLI follow their documentation and have not been run
-with the kit yet.
+Claude Code is the CLI the kit is tested with most. Codex and Antigravity have
+been run with it on the demo knowledge base, including a save approved and a
+save refused in Antigravity. Gemini CLI follows its documentation and has not
+been run with the kit yet: it no longer accepts a personal Google sign-in, so
+it needs a Gemini API key or a Google Cloud project.
 
 ## What is sent to AI
 
